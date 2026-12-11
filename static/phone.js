@@ -23,7 +23,7 @@ const TOKEN_KEY = "krp_telefon";
   const m = location.hash.match(/^#t=([A-Za-z0-9_-]{20,64})$/);
   if (m) { localStorage.setItem(TOKEN_KEY, m[1]); history.replaceState(null, "", location.pathname + location.search); }
 })();
-const token = () => BASE ? localStorage.getItem(TOKEN_KEY) : null;
+const token = () => localStorage.getItem(TOKEN_KEY);
 
 /* ---------- API ---------- */
 async function api(path, opt = {}) {
@@ -34,7 +34,7 @@ async function api(path, opt = {}) {
   let r;
   try { r = await fetch(BASE + path, o); } catch { throw new Error("Brak połączenia z serwerem Kraków RP."); }
   const data = await r.json().catch(() => ({ok: false, error: "Błąd serwera."}));
-  if (r.status === 401 && !path.includes("/register")) { if (BASE) localStorage.removeItem(TOKEN_KEY); onboarding(); throw new Error(data.error); }
+  if (r.status === 401 && !path.includes("/register")) { localStorage.removeItem(TOKEN_KEY); onboarding(); throw new Error(data.error); }
   if (!data.ok) throw new Error(data.error || "Coś poszło nie tak.");
   return data;
 }
@@ -681,7 +681,7 @@ function appUstawienia() {
     <p class="hint">Czułość myszki działa w grach (siła strzału, sterowanie) i w KRKmaps (przesuwanie i przybliżanie mapy).</p>
     <div class="card hint">📱 TelefonKrakowRP · sieć Kraków RP<br>Telefon jest przypisany tylko do Ciebie. Nowy link (i wylogowanie innych urządzeń): komenda <b>/telefon nowy-link</b> na Discordzie.</div>
     <button class="btn red" id="logout">Wyloguj z tego urządzenia</button>`;
-  $("#logout").onclick = () => { if (BASE) { localStorage.removeItem(TOKEN_KEY); location.reload(); } else location.href = "/wyloguj"; };
+  $("#logout").onclick = () => { localStorage.removeItem(TOKEN_KEY); if (BASE) location.reload(); else location.href = "/wyloguj"; };
   $$("[data-w]", body).forEach(b => b.onclick = () => { saveSettings({wallpaper: b.dataset.w}); $$("[data-w]", body).forEach(x => x.classList.toggle("on", x === b)); });
   $("#wCustom").onclick = () => $("#wFile").click();
   $("#wFile").onchange = async () => { const f = $("#wFile").files[0]; if (!f) return; try { const p = await uploadPhoto(f); saveSettings({wallpaper: "custom", custom: p.file}); $$("[data-w]", body).forEach(x => x.classList.remove("on")); } catch (e) { fail(e); } };
@@ -754,7 +754,15 @@ function onboarding(state) {
       <p>Aktywuj swój telefon w sieci Kraków RP.<br>Podaj swój <b>główny nick z Discorda</b> – administracja zatwierdzi prośbę i dostaniesz własny numer.</p>
       <input class="in" id="oNick" placeholder="Nick z Discorda, np. jan_kowalski" maxlength="40" autocomplete="off">
       <div class="err" id="oErr"></div><button class="btn" id="oGo">Wyślij prośbę</button>
-      <p class="hint" style="margin-top:auto;text-align:center">Masz już telefon? Wpisz <b>/telefon</b> na Discordzie Kraków RP,<br>a bot da Ci prywatny link do Twojego telefonu.</p>`;
+      <div class="lbl" style="margin-top:auto;text-align:center">Masz już telefon? Wklej link z Discorda</div>
+      <input class="in" id="oLink" placeholder="Link z wiadomości od bota lub /telefon" autocomplete="off">
+      <div class="err" id="oLinkErr"></div>
+      <p class="hint" style="text-align:center;margin:0">Link dostaniesz w wiadomości prywatnej od bota albo komendą <b>/telefon</b>.</p>`;
+    $("#oLink").oninput = () => {
+      const m = $("#oLink").value.match(/(?:\/login\/|#t=)([A-Za-z0-9_-]{20,64})/);
+      $("#oLinkErr").textContent = $("#oLink").value.trim() && !m ? "To nie wygląda na link do telefonu." : "";
+      if (m) { localStorage.setItem(TOKEN_KEY, m[1]); location.reload(); }
+    };
     $("#oGo").onclick = async () => {
       $("#oErr").textContent = ""; $("#oGo").disabled = true;
       try { const d = await api("/api/register", {body: {nick: $("#oNick").value}}); pending(d.name); }
