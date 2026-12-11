@@ -1,0 +1,795 @@
+"use strict";
+/* TelefonKrakowRP – telefon gracza. Dane i logowanie są po stronie bota (osobny telefon dla każdej osoby). */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const fmt = n => n && n.length === 9 ? `${n.slice(0, 3)}-${n.slice(3, 6)}-${n.slice(6)}` : (n || "");
+const zl = v => new Intl.NumberFormat("pl-PL").format(Math.round(v || 0)) + " zł";
+const hm = ts => new Date(ts * 1000).toLocaleTimeString("pl-PL", {hour: "2-digit", minute: "2-digit"});
+const ago = ts => {
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return "teraz"; if (s < 3600) return Math.floor(s / 60) + " min";
+  if (s < 86400) return Math.floor(s / 3600) + " godz."; return Math.floor(s / 86400) + " d.";
+};
+const initials = s => (s || "?").replace(/[^\p{L}\p{N} ]/gu, "").split(" ").filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "?";
+
+const S = {me: null, wallet: {cash: 0, bank: 0}, settings: {}, unread: 0, radio: [], services: [], tracks: [], session: false,
+  contacts: [], app: null, call: null, callTimer: null, ws: null};
+
+/* Adres bota: pusty = ta sama strona (telefon serwowany przez bota); na GitHub Pages ustawiony w static/config.js. */
+const BASE = String(window.KRP_API || "").replace(/\/+$/, "");
+const TOKEN_KEY = "krp_telefon";
+(() => {  // link z Discorda na GitHub Pages: ...#t=TOKEN (część po # nigdy nie trafia do żadnego serwera)
+  const m = location.hash.match(/^#t=([A-Za-z0-9_-]{20,64})$/);
+  if (m) { localStorage.setItem(TOKEN_KEY, m[1]); history.replaceState(null, "", location.pathname + location.search); }
+})();
+const token = () => BASE ? localStorage.getItem(TOKEN_KEY) : null;
+
+/* ---------- API ---------- */
+async function api(path, opt = {}) {
+  const o = {method: opt.method || (opt.body !== undefined || opt.form ? "POST" : "GET"), headers: {"X-KRP": "1"}};
+  if (token()) o.headers.Authorization = "Bearer " + token();
+  if (opt.form) o.body = opt.form;
+  else if (opt.body !== undefined) { o.body = JSON.stringify(opt.body); o.headers["Content-Type"] = "application/json"; }
+  let r;
+  try { r = await fetch(BASE + path, o); } catch { throw new Error("Brak połączenia z serwerem Kraków RP."); }
+  const data = await r.json().catch(() => ({ok: false, error: "Błąd serwera."}));
+  if (r.status === 401 && !path.includes("/register")) { if (BASE) localStorage.removeItem(TOKEN_KEY); onboarding(); throw new Error(data.error); }
+  if (!data.ok) throw new Error(data.error || "Coś poszło nie tak.");
+  return data;
+}
+
+/* ---------- dźwięki ---------- */
+let AC;
+function tone(freqs, dur = .15, type = "sine", gap = 0) {
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    const vol = (S.settings.volume ?? 70) / 100 * .25;
+    let t = AC.currentTime;
+    for (const f of freqs) {
+      const o = AC.createOscillator(), g = AC.createGain();
+      o.type = type; o.frequency.value = f; o.connect(g); g.connect(AC.destination);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      o.start(t); o.stop(t + dur); t += dur + gap;
+    }
+  } catch {}
+}
+const sfx = {
+  sms: () => tone([1318, 1760], .09, "sine", .03),
+  radio: () => tone([880, 660], .07, "square", .02),
+  ok: () => tone([660, 990], .08),
+  ring: () => tone([440, 480, 440, 480], .18, "sine", .05),
+};
+let ringLoop = null;
+
+/* ---------- powiadomienia ---------- */
+function toast(title, text, icon = "🔔", color = "#2f8cff", onclick) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = `<div class="ti" style="background:${color}">${icon}</div><div><b>${esc(title)}</b><span>${esc(text)}</span></div>`;
+  el.onclick = () => { close(); onclick && onclick(); };
+  $("#toasts").prepend(el);
+  const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 300); };
+  setTimeout(close, 4200);
+}
+const fail = e => toast("Ups", e.message || String(e), "⚠️", "#ff3b4e");
+
+/* ---------- zegar / ustawienia wyglądu ---------- */
+function tick() {
+  const d = new Date();
+  $("#clock").textContent = d.toLocaleTimeString("pl-PL", {hour: "2-digit", minute: "2-digit"});
+  const t = $("#wgTime"); if (t) t.textContent = $("#clock").textContent;
+}
+setInterval(tick, 1000);
+function applySettings() {
+  const st = S.settings, wall = $("#wall");
+  wall.className = "wall";
+  if (st.wallpaper === "custom" && st.custom) wall.style.backgroundImage = `url(${BASE}/u/${encodeURIComponent(st.custom)})`;
+  else { wall.style.backgroundImage = ""; wall.classList.add("w-" + (st.wallpaper || "wawel")); }
+  $("#dim").style.opacity = (100 - (st.brightness ?? 100)) / 100 * .8;
+}
+window.sensitivity = () => (S.settings.sensitivity ?? 100) / 100;
+async function saveSettings(patch) {
+  Object.assign(S.settings, patch); applySettings();
+  try { S.settings = (await api("/api/settings", {body: patch})).settings; } catch (e) { fail(e); }
+}
+
+/* ---------- ekran główny ---------- */
+const APPS = [
+  {id: "telefon", name: "Telefon", icon: "📞", bg: "linear-gradient(160deg,#4cd964,#1fa34a)"},
+  {id: "sms", name: "SMS", icon: "💬", bg: "linear-gradient(160deg,#5ac8fa,#1677ff)"},
+  {id: "krakgram", name: "Krakgram", icon: "📸", bg: "linear-gradient(45deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5)"},
+  {id: "bank", name: "Bank", icon: "🏦", bg: "linear-gradient(160deg,#1b5fd1,#0b2d6e)"},
+  {id: "radio", name: "Radio", icon: "📻", bg: "linear-gradient(160deg,#3a4a3a,#111a11)"},
+  {id: "aparat", name: "Aparat", icon: "📷", bg: "linear-gradient(160deg,#606a7a,#252a33)"},
+  {id: "galeria", name: "Galeria", icon: "🖼️", bg: "linear-gradient(160deg,#fff,#dfe7f5)"},
+  {id: "mapa", name: "KRKmaps", icon: "🗺️", bg: "linear-gradient(160deg,#2fd06f,#0f7a3d)"},
+  {id: "112", name: "112", icon: "🚨", bg: "linear-gradient(160deg,#ff5a6a,#b3001b)"},
+  {id: "golab", name: "Gołąb Hop", icon: "🐦", bg: "linear-gradient(160deg,#ffd166,#f08a24)"},
+  {id: "golebie", name: "Wściekłe Gołębie", icon: "🎯", bg: "linear-gradient(160deg,#ff7b54,#b8325a)"},
+  {id: "ustawienia", name: "Ustawienia", icon: "⚙️", bg: "linear-gradient(160deg,#8e8e93,#48484a)"},
+];
+const DOCK = ["telefon", "sms", "krakgram", "112"];
+
+function iconHtml(a) {
+  const badge = a.id === "sms" && S.unread ? `<span class="badge">${S.unread}</span>` : "";
+  return `<button class="ico" data-app="${a.id}"><div class="sq" style="background:${a.bg}">${a.icon}</div><span>${esc(a.name)}</span>${badge}</button>`;
+}
+function renderHome() {
+  const d = new Date();
+  const name = S.me.rp_name || S.me.name;
+  $("#home").innerHTML = `
+    <div class="widget">
+      <div class="wg"><div class="t" id="wgTime">${d.toLocaleTimeString("pl-PL", {hour: "2-digit", minute: "2-digit"})}</div>
+        <div class="d cap">${d.toLocaleDateString("pl-PL", {weekday: "long", day: "numeric", month: "long"})}</div>
+        <div class="d" style="margin-top:10px">Kraków · ${S.session ? "🟢 sesja trwa" : "🔴 brak sesji"}</div></div>
+      <div class="wg" data-app="bank" style="cursor:pointer"><div class="k">Konto</div><div class="v">${zl(S.wallet.bank)}</div>
+        <div class="s">Gotówka ${zl(S.wallet.cash)}</div><div class="s" style="margin-top:8px">${esc(name)}</div><div class="s">${fmt(S.me.number)}</div></div>
+    </div>
+    <div class="grid">${APPS.filter(a => !DOCK.includes(a.id)).map(iconHtml).join("")}</div>
+    <div class="dock">${DOCK.map(id => iconHtml(APPS.find(a => a.id === id))).join("")}</div>`;
+  $$("[data-app]", $("#home")).forEach(b => b.onclick = () => openApp(b.dataset.app));
+}
+function goHome() {
+  if (S.cleanup) { S.cleanup(); S.cleanup = null; }
+  $("#app").classList.remove("open"); $("#home").classList.remove("away"); S.app = null;
+  refreshMe();
+}
+$("#homebar").onclick = goHome;
+document.addEventListener("keydown", e => { if (e.key === "Escape" && S.app && !$("#call").classList.contains("show")) goHome(); });
+
+function appShell(title, opts = {}) {
+  const app = $("#app");
+  app.className = "open " + (opts.cls || "");
+  app.style.background = opts.bg || "";
+  app.innerHTML = `<div class="bar"><button class="back" id="back">‹</button><h1>${opts.titleHtml || esc(title)}</h1>${opts.action || ""}</div><div class="body" id="body"></div>${opts.footer || ""}`;
+  $("#back").onclick = opts.onBack || goHome;
+  return $("#body");
+}
+function openApp(id) {
+  if (S.cleanup) { S.cleanup(); S.cleanup = null; }
+  S.app = id; $("#home").classList.add("away");
+  const fn = APPS_FN[id];
+  try { fn(); } catch (e) { fail(e); }
+}
+
+/* ---------- BANK ---------- */
+async function appBank() {
+  const body = appShell("Bank Krakowski");
+  body.innerHTML = `<div class="empty"><div class="spin"></div></div>`;
+  let data;
+  try { data = await api("/api/bank"); } catch (e) { return fail(e); }
+  S.wallet = data.wallet;
+  const kinds = {in: ["Przelew przychodzący", "in", "+"], out: ["Przelew wychodzący", "out", "−"], deposit: ["Wpłata gotówki", "in", "+"], withdraw: ["Wypłata z bankomatu", "out", "−"]};
+  body.innerHTML = `
+    <div class="bcard"><div class="bn">BANK KRAKOWSKI</div><div class="bal">${zl(data.wallet.bank)}</div>
+      <div class="sub">Saldo konta · numer ${fmt(S.me.number)}</div>
+      <div class="chip">Gotówka<br><b style="font-size:16px">${zl(data.wallet.cash)}</b></div></div>
+    ${data.fines ? `<div class="card" style="border-color:#ff3b4e66">⚠️ Masz niezapłacone mandaty: <b>${zl(data.fines)}</b>. Zapłacisz je na Discordzie: <code>!zaplac</code></div>` : ""}
+    <div class="qa"><button data-f="transfer"><b>💸</b>Przelew</button><button data-f="deposit"><b>📥</b>Wpłać</button><button data-f="withdraw"><b>🏧</b>Wypłać</button></div>
+    <div id="bankForm"></div>
+    <div class="lbl">Historia</div><div class="card" style="padding:4px 12px">${data.log.length ? data.log.map(l => {
+      const [title, cls, sign] = kinds[l.kind] || [l.kind, "", ""];
+      const [num, note] = (l.other || "").split("|");
+      return `<div class="row"><div class="grow"><div class="t1">${esc(note || title)}</div><div class="t2">${esc(title)}${num ? " · " + fmt(num) : ""} · ${ago(l.created_at)}</div></div><b class="amt-${cls}">${sign}${zl(l.amount)}</b></div>`;
+    }).join("") : `<div class="empty">Brak operacji</div>`}</div>`;
+  $$("[data-f]", body).forEach(b => b.onclick = () => bankForm(b.dataset.f));
+}
+function bankForm(kind) {
+  const box = $("#bankForm");
+  const contacts = S.contacts.map(c => `<option value="${fmt(c.number)}">${esc(c.name)}</option>`).join("");
+  box.innerHTML = `<div class="card">${kind === "transfer" ? `
+      <div class="lbl">Przelew na numer telefonu</div>
+      <input class="in" id="bNum" placeholder="np. 512-345-678" list="bContacts" inputmode="numeric"><datalist id="bContacts">${contacts}</datalist>
+      <input class="in" id="bTitle" placeholder="Tytuł przelewu" maxlength="60">` : `<div class="lbl">${kind === "deposit" ? "Wpłata gotówki na konto" : "Wypłata gotówki z konta"}</div>`}
+    <input class="in" id="bAmt" placeholder="Kwota (zł)" inputmode="numeric">
+    <div class="err" id="bErr"></div><button class="btn" id="bGo">${kind === "transfer" ? "Wyślij przelew" : kind === "deposit" ? "Wpłać" : "Wypłać"}</button></div>`;
+  $("#bGo").onclick = async () => {
+    const amount = parseInt(($("#bAmt").value || "").replace(/\D/g, ""), 10) || 0;
+    $("#bErr").textContent = "";
+    if (amount <= 0) return $("#bErr").textContent = "Podaj kwotę.";
+    try {
+      if (kind === "transfer") {
+        const number = ($("#bNum").value || "").replace(/\D/g, "");
+        if (number.length !== 9) return $("#bErr").textContent = "Podaj 9-cyfrowy numer telefonu.";
+        await api("/api/bank/transfer", {body: {number, amount, title: $("#bTitle").value || "Przelew"}});
+        toast("Bank Krakowski", `Wysłano ${zl(amount)} na ${fmt(number)}`, "💸", "#1767d8");
+      } else {
+        await api("/api/bank/move", {body: {to: kind === "deposit" ? "bank" : "cash", amount}});
+        toast("Bank Krakowski", kind === "deposit" ? `Wpłacono ${zl(amount)}` : `Wypłacono ${zl(amount)}`, "🏦", "#1767d8");
+      }
+      sfx.ok(); appBank();
+    } catch (e) { $("#bErr").textContent = e.message; }
+  };
+}
+
+/* ---------- TELEFON / KONTAKTY ---------- */
+async function loadContacts() {
+  const d = await api("/api/contacts");
+  S.contacts = d.contacts; return d;
+}
+const nameOf = num => (S.contacts.find(c => c.number === num) || {}).name;
+async function appTelefon(tab = "kontakty") {
+  const body = appShell("Telefon", {action: `<button class="act" id="addC">＋ Dodaj</button>`});
+  let d;
+  try { d = await loadContacts(); } catch (e) { return fail(e); }
+  $("#addC").onclick = () => contactForm();
+  const tabs = `<div class="tabs">${[["kontakty", "Kontakty"], ["ostatnie", "Ostatnie"], ["klawiatura", "Klawiatura"]].map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${n}</button>`).join("")}</div>`;
+  let html = tabs;
+  if (tab === "kontakty") {
+    html += `<div class="card" style="text-align:center"><div class="hint">Mój numer</div><div style="font-size:22px;font-weight:700;margin-top:4px">${fmt(S.me.number)}</div></div>`;
+    html += d.contacts.length ? `<div class="card" style="padding:2px 12px">${d.contacts.map(c => `
+      <div class="row"><div class="av">${esc(initials(c.name))}</div><div class="grow"><div class="t1">${esc(c.name)}</div><div class="t2">${fmt(c.number)}</div></div>
+      <button class="ibtn" data-call="${c.number}" title="Zadzwoń">📞</button><button class="ibtn" data-sms="${c.number}" title="SMS">💬</button><button class="ibtn" data-del="${c.number}" title="Usuń">🗑️</button></div>`).join("")}</div>`
+      : `<div class="empty"><b>👥</b>Nie masz jeszcze kontaktów.<br>Dodaj kogoś po numerze telefonu.</div>`;
+  } else if (tab === "ostatnie") {
+    const st = {done: "rozmowa", missed: "nieodebrane", rejected: "odrzucone", cancelled: "anulowane", busy: "zajęte"};
+    html += d.calls.length ? `<div class="card" style="padding:2px 12px">${d.calls.map(c => {
+      const out = c.caller === S.me.number, other = out ? c.callee : c.caller;
+      const bad = c.status === "missed" && !out;
+      return `<div class="row"><div class="av">${out ? "↗" : "↙"}</div><div class="grow"><div class="t1" style="${bad ? "color:#ff6b78" : ""}">${esc(nameOf(other) || fmt(other))}</div>
+        <div class="t2">${st[c.status] || c.status}${c.duration ? " · " + Math.floor(c.duration / 60) + ":" + String(c.duration % 60).padStart(2, "0") : ""} · ${ago(c.started_at)}</div></div>
+        <button class="ibtn" data-call="${other}">📞</button></div>`;
+    }).join("")}</div>` : `<div class="empty"><b>🕒</b>Brak połączeń</div>`;
+  } else {
+    html += `<div style="text-align:center;font-size:32px;font-weight:300;min-height:46px;letter-spacing:2px" id="dial"></div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;max-width:270px;margin:16px auto">
+      ${["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"].map(k => `<button data-k="${k}" style="aspect-ratio:1;border-radius:50%;background:var(--card);font-size:28px">${k}</button>`).join("")}</div>
+      <div style="display:flex;justify-content:center;gap:30px;align-items:center"><button class="cb" id="dialGo" style="width:68px;height:68px;border-radius:50%;background:var(--green);font-size:28px">📞</button><button class="ibtn" id="dialDel">⌫</button></div>`;
+  }
+  body.innerHTML = html;
+  $$("[data-t]", body).forEach(b => b.onclick = () => appTelefon(b.dataset.t));
+  $$("[data-call]", body).forEach(b => b.onclick = () => dial(b.dataset.call));
+  $$("[data-sms]", body).forEach(b => b.onclick = () => openThread(b.dataset.sms));
+  $$("[data-del]", body).forEach(b => b.onclick = async () => {
+    if (!confirm("Usunąć kontakt?")) return;
+    try { await api("/api/contacts/" + b.dataset.del, {method: "DELETE"}); appTelefon("kontakty"); } catch (e) { fail(e); }
+  });
+  if (tab === "klawiatura") {
+    let v = "";
+    const show = () => $("#dial").textContent = fmt(v) || v;
+    $$("[data-k]", body).forEach(b => b.onclick = () => { if (v.length < 9 && /\d/.test(b.dataset.k)) { v += b.dataset.k; tone([700 + Number(b.dataset.k) * 40], .06); show(); } });
+    $("#dialDel").onclick = () => { v = v.slice(0, -1); show(); };
+    $("#dialGo").onclick = () => v.length === 9 ? (v === "112112112" ? openApp("112") : dial(v)) : toast("Telefon", "Wpisz 9 cyfr numeru.", "📞");
+  }
+}
+function contactForm(number = "") {
+  const body = appShell("Nowy kontakt", {onBack: () => appTelefon()});
+  body.innerHTML = `<div class="card"><div class="lbl">Nazwa</div><input class="in" id="cName" maxlength="32" placeholder="np. Mechanik Janek">
+    <div class="lbl">Numer telefonu</div><input class="in" id="cNum" inputmode="numeric" placeholder="512-345-678" value="${esc(fmt(number))}">
+    <div class="err" id="cErr"></div><button class="btn" id="cSave">Zapisz kontakt</button></div>`;
+  $("#cSave").onclick = async () => {
+    try {
+      await api("/api/contacts", {body: {name: $("#cName").value, number: $("#cNum").value}});
+      sfx.ok(); appTelefon();
+    } catch (e) { $("#cErr").textContent = e.message; }
+  };
+}
+
+/* ---------- ROZMOWY ---------- */
+async function dial(number) {
+  try { const d = await api("/api/call", {body: {number}}); showCall(d.call); } catch (e) { fail(e); }
+}
+function showCall(call) {
+  S.call = call;
+  const box = $("#call"), isl = $("#island");
+  clearInterval(S.callTimer); clearInterval(ringLoop); ringLoop = null;
+  if (!call || ["ended", "missed", "rejected", "cancelled"].includes(call.status)) {
+    if (call && box.classList.contains("show")) {
+      const txt = {ended: "Rozmowa zakończona", missed: "Nie odebrano", rejected: "Odrzucono", cancelled: "Anulowano"}[call.status];
+      $(".st", box) && ($(".st", box).textContent = txt);
+      $(".btns", box) && ($(".btns", box).style.visibility = "hidden");
+      setTimeout(() => { box.className = ""; box.innerHTML = ""; }, 1400);
+    }
+    isl.classList.remove("live"); S.call = null; return;
+  }
+  const who = nameOf(call.number) || fmt(call.number);
+  box.className = "show" + (call.status === "ringing" ? " ringing" : "");
+  let st, btns;
+  if (call.status === "ringing" && !call.outgoing) {
+    st = "Połączenie przychodzące…";
+    btns = `<div><button class="cb no" id="cNo">📵</button><div class="cbl">Odrzuć</div></div><div><button class="cb ok" id="cOk">📞</button><div class="cbl">Odbierz</div></div>`;
+    sfx.ring(); ringLoop = setInterval(sfx.ring, 1600);
+  } else if (call.status === "ringing") {
+    st = "Dzwonię…";
+    btns = `<div><button class="cb no" id="cNo">📵</button><div class="cbl">Rozłącz</div></div>`;
+    tone([425], .9); ringLoop = setInterval(() => tone([425], .9), 3000);
+  } else {
+    st = "00:00";
+    btns = `<div><button class="cb no" id="cNo">📵</button><div class="cbl">Rozłącz</div></div>`;
+  }
+  box.innerHTML = `<div class="bigav">${esc(initials(nameOf(call.number) || "📞"))}</div><div class="who">${esc(who)}</div><div class="num">${fmt(call.number)} · sieć Kraków RP</div>
+    <div class="st">${st}</div>
+    ${call.status === "active" && call.join_url ? `<div class="dc"><a class="btn" href="${esc(call.join_url)}" target="_blank" rel="noopener">🎧 Dołącz do rozmowy na Discordzie</a>
+      <p class="hint" style="text-align:center;margin-top:10px">Bot utworzył prywatny kanał głosowy tylko dla Was dwojga. Jeśli byłeś na kanale głosowym, bot już Cię przeniósł.</p></div>` : ""}
+    <div class="btns">${btns}</div>`;
+  $("#cNo").onclick = async () => { try { await api(`/api/call/${call.id}/end`, {body: {}}); } catch (e) { fail(e); } };
+  if ($("#cOk")) $("#cOk").onclick = async () => {
+    try { const d = await api(`/api/call/${call.id}/answer`, {body: {}}); showCall(d.call); } catch (e) { fail(e); }
+  };
+  if (call.status === "active") {
+    isl.classList.add("live");
+    const t0 = call.started || Math.floor(Date.now() / 1000);
+    const upd = () => {
+      const s = Math.max(0, Math.floor(Date.now() / 1000) - t0), v = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+      const el = $(".st", box); if (el) el.textContent = v; $("#islandPill").textContent = "● " + v;
+    };
+    upd(); S.callTimer = setInterval(upd, 1000);
+  }
+}
+
+/* ---------- SMS ---------- */
+async function appSms() {
+  const body = appShell("Wiadomości", {action: `<button class="act" id="newSms">✏️ Nowa</button>`});
+  $("#newSms").onclick = () => {
+    const n = prompt("Numer telefonu odbiorcy (9 cyfr):");
+    const num = (n || "").replace(/\D/g, "");
+    if (num.length === 9) openThread(num); else if (n) toast("SMS", "Numer musi mieć 9 cyfr.", "💬");
+  };
+  let d;
+  try { await loadContacts(); d = await api("/api/sms"); } catch (e) { return fail(e); }
+  body.innerHTML = d.threads.length ? `<div class="card" style="padding:2px 12px">${d.threads.map(t => `
+    <button class="row" style="width:100%;text-align:left" data-n="${t.number}"><div class="av">${esc(initials(t.name || "#"))}</div>
+      <div class="grow"><div class="t1">${esc(t.name || fmt(t.number))}</div><div class="t2">${t.last.sender === S.me.number ? "Ty: " : ""}${esc(t.last.image && !t.last.body ? "📷 Zdjęcie" : t.last.body)}</div></div>
+      <div style="text-align:right"><div class="t2">${ago(t.last.created_at)}</div>${t.unread ? `<span class="badge" style="position:static;display:inline-grid;margin-top:4px">${t.unread}</span>` : ""}</div></button>`).join("")}</div>`
+    : `<div class="empty"><b>💬</b>Brak wiadomości.<br>Napisz do kogoś z kontaktów.</div>`;
+  $$("[data-n]", body).forEach(b => b.onclick = () => openThread(b.dataset.n));
+}
+async function openThread(number) {
+  S.app = "thread:" + number;
+  const name = nameOf(number);
+  const body = appShell(name || fmt(number), {
+    onBack: () => { S.app = "sms"; appSms(); },
+    action: `<button class="ibtn" id="tCall">📞</button>`,
+    footer: `<div class="composer"><button class="ibtn" id="tPic" title="Zdjęcie">📷</button><input type="file" id="tFile" accept="image/*" hidden>
+      <textarea class="in" id="tIn" rows="1" placeholder="Wiadomość SMS" maxlength="1000"></textarea><button class="send" id="tSend">➤</button></div>`,
+  });
+  $("#tCall").onclick = () => dial(number);
+  body.innerHTML = `<div class="thread" id="thread"></div>`;
+  try {
+    const d = await api("/api/sms/" + number);
+    $("#thread").innerHTML = d.messages.map(msgHtml).join("") || `<div class="empty">Napisz pierwszą wiadomość do ${esc(name || fmt(number))}</div>`;
+    body.scrollTop = 1e9; refreshMe();
+  } catch (e) { return fail(e); }
+  const send = async (form) => {
+    try {
+      if (form) await api("/api/sms", {form});
+      else {
+        const text = $("#tIn").value.trim(); if (!text) return;
+        $("#tIn").value = ""; await api("/api/sms", {body: {number, body: text}});
+      }
+    } catch (e) { fail(e); }
+  };
+  $("#tSend").onclick = () => send();
+  $("#tIn").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+  $("#tPic").onclick = () => $("#tFile").click();
+  $("#tFile").onchange = () => {
+    const f = $("#tFile").files[0]; if (!f) return;
+    const fd = new FormData(); fd.append("number", number); fd.append("body", $("#tIn").value.trim()); fd.append("image", f);
+    $("#tIn").value = ""; send(fd);
+  };
+}
+function msgHtml(m) {
+  const me = m.sender === S.me.number;
+  return `<div class="msg ${me ? "me" : "they"}">${m.image ? `<img src="${BASE}/u/${esc(m.image)}" alt="">` : ""}${esc(m.body)}<div class="tm">${hm(m.created_at)}</div></div>`;
+}
+
+/* ---------- KRAKGRAM ---------- */
+let kgTab = "feed";
+async function appKrakgram() {
+  const body = appShell("", {cls: "kg-app", titleHtml: `<span class="kg-logo">Krakgram</span>`, bg: "#000",
+    action: `<button class="act" id="kgNew">＋</button><button class="act" id="kgMe">👤</button>`});
+  $("#kgNew").onclick = kgCreate;
+  $("#kgMe").onclick = () => { kgTab = kgTab === "me" ? "feed" : "me"; appKrakgram(); };
+  body.innerHTML = `<div class="empty"><div class="spin"></div></div>`;
+  let d;
+  try { d = await api("/api/posts" + (kgTab === "me" ? "?user=" + S.me.user_id : "")); } catch (e) { return fail(e); }
+  if (kgTab === "me") {
+    body.innerHTML = `<div style="display:flex;gap:16px;align-items:center;margin-bottom:16px"><div class="ring"><div class="av" style="width:76px;height:76px;${S.me.avatar ? `background-image:url(${esc(S.me.avatar)})` : ""}"></div></div>
+      <div><div style="font-weight:700;font-size:17px">@${esc(S.me.nick)}</div><div class="hint">${esc(S.me.rp_name || "")}</div><div style="margin-top:6px"><b>${d.posts.length}</b> postów · <b>${d.posts.reduce((a, p) => a + p.likes, 0)}</b> polubień</div></div></div>
+      <div class="pgrid">${d.posts.map(p => `<img src="${BASE}/u/${esc(p.image)}" data-p="${p.id}">`).join("") || ""}</div>${d.posts.length ? "" : `<div class="empty"><b>📸</b>Nie masz jeszcze postów</div>`}`;
+    $$("[data-p]", body).forEach(i => i.onclick = () => { kgTab = "feed"; appKrakgram(); });
+    return;
+  }
+  body.innerHTML = d.posts.length ? d.posts.map(postHtml).join("") : `<div class="empty"><b>📸</b>Krakgram jest pusty.<br>Wrzuć pierwsze zdjęcie z Krakowa!</div>`;
+  bindPosts(body, d.posts);
+}
+function postHtml(p) {
+  const snd = p.sound ? `<div class="snd"><button class="ibtn" style="width:30px;height:30px;font-size:13px" data-play="${p.id}">▶</button>🎵 ${esc(p.sound_name || "Dźwięk")}
+    <audio data-a="${p.id}" src="${p.sound.startsWith("lib:") ? BASE + "/audio/" + esc(p.sound.slice(4)) : BASE + "/u/" + esc(p.sound)}" preload="none" loop></audio></div>` : "";
+  return `<div class="post" data-post="${p.id}">
+    <div class="ph"><div class="ring"><div class="av" style="${p.avatar ? `background-image:url(${esc(p.avatar)})` : ""}">${p.avatar ? "" : esc(initials(p.nick))}</div></div>
+      <div class="grow"><b>${esc(p.nick)}</b><div class="t2" style="font-size:11.5px;color:var(--mute)">Kraków · ${ago(p.created_at)}</div></div>
+      ${p.mine ? `<button class="ibtn" data-delp="${p.id}" style="width:30px;height:30px;font-size:14px">🗑️</button>` : ""}</div>
+    <div style="position:relative"><img class="img" src="${BASE}/u/${esc(p.image)}" data-dbl="${p.id}" alt="" loading="lazy"></div>${snd}
+    <div class="acts"><button data-like="${p.id}" class="${p.liked ? "liked" : ""}">${p.liked ? "❤️" : "🤍"}</button><button data-com="${p.id}">💬</button><button data-share="${p.id}">📤</button></div>
+    <div class="meta"><b>${p.likes} ${p.likes === 1 ? "polubienie" : "polubień"}</b><br>${p.caption ? `<b>${esc(p.nick)}</b> ${esc(p.caption)}` : ""}</div>
+    ${p.comments.slice(-3).map(c => `<div class="cm"><b>${esc(c.nick)}</b>${esc(c.body)}</div>`).join("")}
+    ${p.comments.length > 3 ? `<div class="cm hint">Wszystkie komentarze: ${p.comments.length}</div>` : ""}
+    <div class="cbox" id="cb${p.id}" style="display:none;padding:6px 14px 0"><div style="display:flex;gap:8px"><input class="in" style="margin:0" placeholder="Dodaj komentarz…" maxlength="300"><button class="act">Opublikuj</button></div></div>
+  </div>`;
+}
+function bindPosts(root, posts) {
+  const rerender = p => { const el = $(`[data-post="${p.id}"]`, root); const tmp = document.createElement("div"); tmp.innerHTML = postHtml(p); el.replaceWith(tmp.firstElementChild); bindPosts(root, [p]); };
+  for (const p of posts) {
+    const el = $(`[data-post="${p.id}"]`, root); if (!el) continue;
+    const like = async (pop) => {
+      if (pop) { const h = document.createElement("div"); h.className = "heart-pop"; h.textContent = "❤️"; $(".img", el).parentElement.appendChild(h); setTimeout(() => h.remove(), 800); if (p.liked) return; }
+      try { const d = await api(`/api/posts/${p.id}/like`, {body: {}}); rerender(d.post); } catch (e) { fail(e); }
+    };
+    $(`[data-like]`, el).onclick = () => like(false);
+    $(`[data-dbl]`, el).ondblclick = () => like(true);
+    $(`[data-com]`, el).onclick = () => { const b = $(".cbox", el); b.style.display = b.style.display === "none" ? "block" : "none"; $("input", b).focus(); };
+    $(`[data-share]`, el).onclick = () => {
+      const n = prompt("Wyślij zdjęcie SMS-em na numer:"); const num = (n || "").replace(/\D/g, "");
+      if (num.length !== 9) return;
+      const fd = new FormData(); fd.append("number", num); fd.append("body", `📸 Post @${p.nick} z Krakgrama`); fd.append("photo", p.image);
+      api("/api/sms", {form: fd}).then(() => toast("Krakgram", "Wysłano SMS-em", "📤")).catch(fail);
+    };
+    const cb = $(".cbox", el);
+    const post = async () => {
+      const text = $("input", cb).value.trim(); if (!text) return;
+      try { const d = await api(`/api/posts/${p.id}/comment`, {body: {body: text}}); rerender(d.post); } catch (e) { fail(e); }
+    };
+    $("button", cb).onclick = post; $("input", cb).onkeydown = e => e.key === "Enter" && post();
+    const del = $(`[data-delp]`, el);
+    if (del) del.onclick = async () => { if (confirm("Usunąć post?")) { await api(`/api/posts/${p.id}`, {method: "DELETE"}).catch(fail); el.remove(); } };
+    const play = $(`[data-play]`, el);
+    if (play) play.onclick = () => {
+      const a = $(`[data-a="${p.id}"]`, el);
+      $$("audio", root).forEach(x => { if (x !== a) { x.pause(); const b = $(`[data-play="${x.dataset.a}"]`, root); if (b) b.textContent = "▶"; } });
+      a.volume = (S.settings.volume ?? 70) / 100;
+      if (a.paused) { a.play().catch(() => {}); play.textContent = "⏸"; } else { a.pause(); play.textContent = "▶"; }
+    };
+  }
+  S.cleanup = () => $$("audio", root).forEach(a => a.pause());
+}
+async function kgCreate(photoFile) {
+  const body = appShell("Nowy post", {cls: "kg-app", bg: "#000", onBack: () => appKrakgram()});
+  let photos = [];
+  try { photos = (await api("/api/photos")).photos; } catch {}
+  body.innerHTML = `<div class="cam-box" id="kgPrev" style="aspect-ratio:1"><span class="hint">Wybierz zdjęcie</span></div>
+    <input type="file" id="kgFile" accept="image/*" hidden>
+    <button class="btn sec" id="kgPick" style="margin-bottom:10px">📁 Zdjęcie z pliku</button>
+    ${photos.length ? `<div class="lbl">Albo z galerii</div><div class="gal" style="margin-bottom:12px">${photos.slice(0, 9).map(p => `<img src="${BASE}/u/${esc(p.file)}" data-ph="${esc(p.file)}">`).join("")}</div>` : ""}
+    <textarea class="in" id="kgCap" placeholder="Napisz podpis… #Kraków" maxlength="500"></textarea>
+    <div class="lbl">Dźwięk / muzyka</div>
+    <select class="in" id="kgTrack"><option value="">Bez muzyki</option>${S.tracks.map(t => `<option value="${esc(t.file)}">🎵 ${esc(t.name)}</option>`).join("")}<option value="__file">📁 Własny plik dźwiękowy…</option></select>
+    <input type="file" id="kgSound" accept="audio/*" hidden><div class="hint" id="kgSndName"></div>
+    <div class="err" id="kgErr"></div><button class="btn" id="kgGo" style="background:linear-gradient(90deg,#fa7e1e,#d62976,#962fbf)">Udostępnij</button>`;
+  let file = null, photo = null;
+  const preview = src => $("#kgPrev").innerHTML = `<img src="${src}">`;
+  $("#kgPick").onclick = () => $("#kgFile").click();
+  $("#kgFile").onchange = () => { file = $("#kgFile").files[0]; photo = null; if (file) preview(URL.createObjectURL(file)); };
+  $$("[data-ph]", body).forEach(i => i.onclick = () => { photo = i.dataset.ph; file = null; preview(BASE + "/u/" + photo); });
+  if (photoFile) { photo = photoFile; preview(BASE + "/u/" + photo); }
+  $("#kgTrack").onchange = () => { if ($("#kgTrack").value === "__file") $("#kgSound").click(); };
+  $("#kgSound").onchange = () => { const f = $("#kgSound").files[0]; $("#kgSndName").textContent = f ? "🎵 " + f.name : ""; };
+  $("#kgGo").onclick = async () => {
+    const fd = new FormData();
+    if (file) fd.append("image", file); else if (photo) fd.append("photo", photo); else return $("#kgErr").textContent = "Wybierz zdjęcie.";
+    fd.append("caption", $("#kgCap").value);
+    const tr = $("#kgTrack").value;
+    if (tr === "__file" && $("#kgSound").files[0]) fd.append("sound", $("#kgSound").files[0]); else if (tr && tr !== "__file") fd.append("track", tr);
+    $("#kgGo").disabled = true;
+    try { await api("/api/posts", {form: fd}); sfx.ok(); kgTab = "feed"; appKrakgram(); toast("Krakgram", "Post opublikowany", "📸", "#d62976"); }
+    catch (e) { $("#kgErr").textContent = e.message; $("#kgGo").disabled = false; }
+  };
+}
+
+/* ---------- RADIO ---------- */
+async function appRadio() {
+  const body = appShell("Radio frakcji", {bg: "linear-gradient(180deg,#0e1a10,#0c111d 30%)"});
+  try { const d = await api("/api/me"); S.radio = d.radio; } catch (e) { return fail(e); }
+  body.innerHTML = `<div class="lcd">📡 KRAKÓW RP · SIEĆ TETRA<br>Kanałów dostępnych: ${S.radio.length}</div>` + (S.radio.length ? S.radio.map(c => `
+    <button class="rch" data-ch="${c.id}"><span class="dot" style="color:${esc(c.color)}"></span><div class="grow"><b>${esc(c.name)}</b><div class="t2" style="font-size:12px;color:var(--mute)">Rola: ${esc(c.role)}</div></div>›</button>`).join("")
+    : `<div class="empty"><b>📻</b>Nie należysz do żadnej frakcji.<br>Radio działa dla policji, straży, pogotowia, pomocy drogowej i innych frakcji.</div>`);
+  $$("[data-ch]", body).forEach(b => b.onclick = () => openRadio(S.radio.find(c => c.id === b.dataset.ch)));
+}
+async function openRadio(ch) {
+  S.app = "radio:" + ch.id;
+  const body = appShell(ch.name, {bg: "linear-gradient(180deg,#0e1a10,#0c111d 30%)", onBack: () => { S.app = "radio"; appRadio(); },
+    footer: `<div class="composer"><input class="in" id="rIn" placeholder="Nadaj komunikat…" maxlength="300"><button class="send" id="rGo" style="background:#2fd06f">🎙️</button></div>`});
+  body.innerHTML = `<div class="lcd">CH ${esc(ch.id.slice(-4))} · ${esc(ch.name.toUpperCase())}<br>Kod: 10-4 ✓</div><div id="rlog"></div>`;
+  try {
+    const d = await api("/api/radio/" + ch.id);
+    $("#rlog").innerHTML = d.messages.map(radioHtml).join("") || `<div class="empty">Cisza w eterze…</div>`;
+    body.scrollTop = 1e9;
+  } catch (e) { return fail(e); }
+  const go = async () => {
+    const text = $("#rIn").value.trim(); if (!text) return;
+    $("#rIn").value = "";
+    try { await api("/api/radio/" + ch.id, {body: {body: text}}); } catch (e) { fail(e); }
+  };
+  $("#rGo").onclick = go; $("#rIn").onkeydown = e => e.key === "Enter" && go();
+}
+const radioHtml = m => `<div class="rmsg"><small>${hm(m.created_at)} · ${esc(m.nick)} (${fmt(m.number)})</small>${esc(m.body)}</div>`;
+
+/* ---------- APARAT / GALERIA ---------- */
+async function uploadPhoto(file) {
+  const fd = new FormData(); fd.append("image", file, file.name || "zdjecie.jpg");
+  const d = await api("/api/photos", {form: fd}); sfx.ok(); return d.photo;
+}
+function appAparat() {
+  const body = appShell("Aparat", {bg: "#000"});
+  body.innerHTML = `<div class="cam-box" id="camBox"><div class="hint" style="padding:20px;text-align:center">📷<br>Zrób zdjęcie kamerą albo wybierz plik z komputera / telefonu.</div></div>
+    <button class="shutter" id="shot" title="Zrób zdjęcie"></button>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px"><button class="btn sec" id="camOn">🎥 Włącz kamerę</button><button class="btn" id="filePick">📁 Wybierz plik</button></div>
+    <input type="file" id="camFile" accept="image/*" hidden><div class="hint" id="camMsg" style="text-align:center;margin-top:12px"></div>`;
+  let stream = null;
+  const done = p => { $("#camMsg").innerHTML = `Zapisano w Galerii ✓ <a href="#" id="toKg" style="color:#5fb0ff">Wrzuć na Krakgram</a>`; $("#toKg").onclick = e => { e.preventDefault(); stopCam(); kgCreate(p.file); }; };
+  const stopCam = () => { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; };
+  S.cleanup = stopCam;
+  $("#filePick").onclick = () => $("#camFile").click();
+  $("#camFile").onchange = async () => {
+    const f = $("#camFile").files[0]; if (!f) return;
+    $("#camBox").innerHTML = `<img src="${URL.createObjectURL(f)}">`;
+    try { done(await uploadPhoto(f)); } catch (e) { fail(e); }
+  };
+  $("#camOn").onclick = async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}, audio: false});
+      $("#camBox").innerHTML = `<video autoplay playsinline muted></video>`;
+      $("#camBox video").srcObject = stream;
+    } catch { toast("Aparat", "Kamera niedostępna – wybierz zdjęcie z pliku.", "📷"); }
+  };
+  $("#shot").onclick = async () => {
+    const v = $("#camBox video");
+    if (!v) return $("#camFile").click();
+    const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext("2d").drawImage(v, 0, 0);
+    $("#screen").animate([{filter: "brightness(3)"}, {filter: "none"}], 250);
+    c.toBlob(async b => { try { stopCam(); $("#camBox").innerHTML = `<img src="${URL.createObjectURL(b)}">`; done(await uploadPhoto(new File([b], "aparat.jpg", {type: "image/jpeg"}))); } catch (e) { fail(e); } }, "image/jpeg", .9);
+  };
+}
+async function appGaleria() {
+  const body = appShell("Galeria", {action: `<button class="act" id="gAdd">＋</button>`});
+  $("#gAdd").onclick = () => openApp("aparat");
+  let d;
+  try { d = await api("/api/photos"); } catch (e) { return fail(e); }
+  body.innerHTML = d.photos.length ? `<div class="gal">${d.photos.map(p => `<img src="${BASE}/u/${esc(p.file)}" data-id="${p.id}" data-f="${esc(p.file)}" loading="lazy">`).join("")}</div>`
+    : `<div class="empty"><b>🖼️</b>Galeria jest pusta.<br>Zrób zdjęcie w Aparacie.</div>`;
+  $$("[data-id]", body).forEach(i => i.onclick = () => {
+    const v = document.createElement("div"); v.className = "viewer";
+    v.innerHTML = `<img src="${BASE}/u/${esc(i.dataset.f)}"><button class="btn" data-a="wall">🖼️ Ustaw jako tapetę</button><button class="btn" data-a="kg" style="background:linear-gradient(90deg,#fa7e1e,#d62976)">📸 Wrzuć na Krakgram</button>
+      <button class="btn red" data-a="del">🗑️ Usuń</button><button class="btn sec" data-a="x">Zamknij</button>`;
+    $("#app").appendChild(v);
+    v.onclick = async e => {
+      const a = e.target.dataset.a; if (!a) return;
+      if (a === "wall") { await saveSettings({wallpaper: "custom", custom: i.dataset.f}); toast("Ustawienia", "Tapeta ustawiona", "🖼️"); }
+      if (a === "kg") { v.remove(); return kgCreate(i.dataset.f); }
+      if (a === "del") { if (!confirm("Usunąć zdjęcie?")) return; await api("/api/photos/" + i.dataset.id, {method: "DELETE"}).catch(fail); v.remove(); return appGaleria(); }
+      v.remove();
+    };
+  });
+}
+
+/* ---------- KRKmaps ---------- */
+const PLACES = [
+  ["Kraków", 225, 343, "city"], ["Wieliczka", 130, 197, "city"], ["Dobrzyce", 300, 136, "city"], ["Słomniki", 385, 80, "city"],
+  ["Zielonki", 130, 38, "city"], ["Straż Graniczna", 432, 245, "city"],
+  ["Rynek Główny", 220, 321], ["Stare Miasto", 165, 317], ["Kazimierz", 275, 315], ["Grzegórzki", 335, 322], ["Krowodrza", 320, 257],
+  ["Nowa Huta", 318, 350], ["Podgórze", 175, 370], ["Zwierzyniec", 113, 377], ["Dębniki", 103, 313],
+  ["ul. Kilińskiego", 146, 170], ["ul. Piłsudskiego", 95, 213], ["ul. Zamkowa", 178, 220], ["ul. Daniłowicza", 205, 239],
+  ["ul. Dembowskiego", 98, 243], ["Rynek Górny", 143, 259], ["ul. Limanowskiego", 192, 265],
+  ["Bielawy", 250, 115], ["Klonów", 320, 113], ["Nowy Świat", 240, 158], ["Rynek (Dobrzyce)", 300, 160], ["Olesie", 346, 173], ["Praga", 278, 198],
+  ["Kwietnica", 370, 46], ["Konsulka", 412, 52], ["Szarysz", 382, 103], ["Zamoście", 443, 117], ["Targowisko", 400, 133],
+  ["Marszowiec", 100, 62], ["ul. Galicyjska", 162, 57], ["Krakowskie Przedmieście", 130, 95], ["ul. Długopolska", 190, 101],
+  ["Osiedle Łokietka", 95, 124], ["ul. ks. A. Zięby", 210, 38],
+].map(([name, x, y, kind]) => ({name, x: x / 520, y: y / 453, kind}));
+window.KRK_PLACES = PLACES;
+function nearestPlace(nx, ny) {
+  let best = null, bd = 1e9;
+  for (const p of PLACES) { const d = (p.x - nx) ** 2 + (p.y - ny) ** 2 * 1.3; if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+function appMapa() {
+  appShell("KRKmaps", {bg: "#05070d"});
+  const app = $("#app");
+  app.insertAdjacentHTML("beforeend", `<div class="map-wrap" id="mw"><img id="mimg" src="static/img/mapa.jpg" alt="Mapa regionu Kraków RP" draggable="false"><div id="pins"></div></div>
+    <div class="zoom"><button class="ibtn" id="zIn">＋</button><button class="ibtn" id="zOut">－</button><button class="ibtn" id="zFit">⤢</button></div>
+    <div class="map-ui"><div class="map-res" id="mres"></div><div style="display:flex;gap:8px"><input class="in" id="msearch" placeholder="🔎 Szukaj miejsca, dzielnicy, ulicy…" style="margin:0"><button class="ibtn" id="mshare" title="Wyślij lokalizację">📍</button></div></div>`);
+  $("#body").remove();
+  const mw = $("#mw"), img = $("#mimg");
+  let W = 1944, H = 1692, s = 1, tx = 0, ty = 0, pin = null;
+  const apply = () => { img.style.transform = `translate(${tx}px,${ty}px) scale(${s})`; drawPins(); };
+  const fit = () => { const r = mw.getBoundingClientRect(); s = Math.min(r.width / W, r.height / H) * .98; tx = (r.width - W * s) / 2; ty = (r.height - W * s * H / W) / 2 - 40; apply(); };
+  const zoomAt = (f, cx, cy) => { const ns = Math.max(.12, Math.min(3, s * f)); tx = cx - (cx - tx) * ns / s; ty = cy - (cy - ty) * ns / s; s = ns; apply(); };
+  function drawPins() {
+    $("#pins").innerHTML = pin ? `<div class="pin" style="left:${tx + pin.x * W * s}px;top:${ty + pin.y * H * s}px">📍</div>` : "";
+  }
+  img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; fit(); };
+  if (img.complete && img.naturalWidth) { W = img.naturalWidth; H = img.naturalHeight; fit(); }
+  let drag = null, moved = false;
+  mw.onpointerdown = e => { drag = {x: e.clientX, y: e.clientY, tx, ty}; moved = false; mw.setPointerCapture(e.pointerId); mw.style.cursor = "grabbing"; };
+  mw.onpointermove = e => {
+    if (!drag) return;
+    const k = window.sensitivity();
+    if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 4) moved = true;
+    tx = drag.tx + (e.clientX - drag.x) * k; ty = drag.ty + (e.clientY - drag.y) * k; apply();
+  };
+  mw.onpointerup = e => {
+    mw.style.cursor = "grab";
+    if (drag && !moved) {
+      const r = mw.getBoundingClientRect();
+      pin = {x: (e.clientX - r.left - tx) / (W * s), y: (e.clientY - r.top - ty) / (H * s)};
+      if (pin.x < 0 || pin.x > 1 || pin.y < 0 || pin.y > 1) pin = null;
+      else toast("KRKmaps", "Pinezka: okolice " + nearestPlace(pin.x, pin.y).name, "📍", "#0f7a3d");
+      drawPins();
+    }
+    drag = null;
+  };
+  mw.onwheel = e => { e.preventDefault(); const r = mw.getBoundingClientRect(); zoomAt(Math.pow(1.0015, -e.deltaY * window.sensitivity()), e.clientX - r.left, e.clientY - r.top); };
+  const mid = () => { const r = mw.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
+  $("#zIn").onclick = () => zoomAt(1.4, ...mid()); $("#zOut").onclick = () => zoomAt(1 / 1.4, ...mid()); $("#zFit").onclick = fit;
+  const goto = p => { const r = mw.getBoundingClientRect(); s = Math.max(s, .9); tx = r.width / 2 - p.x * W * s; ty = r.height / 2 - 60 - p.y * H * s; pin = {x: p.x, y: p.y}; apply(); $("#mres").innerHTML = ""; $("#msearch").value = p.name; };
+  $("#msearch").oninput = () => {
+    const q = $("#msearch").value.trim().toLowerCase();
+    const res = q ? PLACES.filter(p => p.name.toLowerCase().includes(q)).slice(0, 8) : [];
+    $("#mres").innerHTML = res.map((p, i) => `<button data-i="${PLACES.indexOf(p)}">${p.kind === "city" ? "🏙️" : "📍"} ${esc(p.name)}</button>`).join("");
+    $$("[data-i]", $("#mres")).forEach(b => b.onclick = () => goto(PLACES[b.dataset.i]));
+  };
+  $("#mshare").onclick = () => {
+    if (!pin) return toast("KRKmaps", "Najpierw kliknij na mapie albo wyszukaj miejsce.", "📍");
+    const n = prompt("Wyślij lokalizację SMS-em na numer:"); const num = (n || "").replace(/\D/g, "");
+    if (num.length !== 9) return;
+    api("/api/sms", {body: {number: num, body: "📍 Moja lokalizacja: okolice " + nearestPlace(pin.x, pin.y).name + " (KRKmaps)"}})
+      .then(() => toast("KRKmaps", "Lokalizacja wysłana", "📍", "#0f7a3d")).catch(fail);
+  };
+  const ro = new ResizeObserver(() => apply()); ro.observe(mw);
+  S.cleanup = () => ro.disconnect();
+}
+
+/* ---------- 112 ---------- */
+function app112() {
+  const body = appShell("Numer alarmowy", {cls: "e112", bg: "linear-gradient(180deg,#3a0b12,#0c111d 45%)"});
+  let svc = null;
+  body.innerHTML = `<div class="big112">112</div><p class="hint" style="text-align:center;margin:0 0 16px">Centrum Powiadamiania Ratunkowego Kraków RP<br>${S.session ? "🟢 Sesja trwa – służby odbierają zgłoszenia" : "🔴 Numer działa podczas sesji RP"}</p>
+    <div class="svc">${S.services.map(s => `<button data-s="${s.key}"><b>${s.icon}</b><span>${esc(s.name)}</span><small>${esc(s.desc)}</small></button>`).join("")}</div>
+    <div class="lbl">Co się stało?</div><textarea class="in" id="eWhat" maxlength="400" placeholder="Opisz krótko sytuację"></textarea>
+    <div class="lbl">Gdzie?</div><input class="in" id="eWhere" list="ePl" maxlength="200" placeholder="np. Kazimierz, ul. Zamkowa"><datalist id="ePl">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>
+    <div class="err" id="eErr"></div><button class="btn red" id="eGo" style="padding:16px;font-size:16px">🚨 Wyślij zgłoszenie</button>
+    <p class="hint" style="margin-top:12px">Zgłoszenie trafia od razu do służb na Discordzie Kraków RP – tak samo jak z panelu 112. Fałszywe zgłoszenia są karane.</p>`;
+  $$("[data-s]", body).forEach(b => b.onclick = () => { svc = b.dataset.s; $$("[data-s]", body).forEach(x => x.classList.toggle("on", x === b)); });
+  $("#eGo").onclick = async () => {
+    $("#eErr").textContent = "";
+    if (!svc) return $("#eErr").textContent = "Wybierz służbę.";
+    $("#eGo").disabled = true;
+    try {
+      const d = await api("/api/112", {body: {service: svc, what: $("#eWhat").value, where: $("#eWhere").value}});
+      tone([960, 760, 960, 760], .2);
+      body.innerHTML = `<div class="empty" style="padding-top:70px"><b>✅</b><h2 style="margin:0 0 10px">Zgłoszenie przyjęte</h2>Służba <b>${esc(d.service)}</b> dostała Twoje zgłoszenie.<br>Gdy ktoś ruszy na miejsce, dostaniesz powiadomienie na Discordzie.<br><br><button class="btn sec" onclick="goHome()">Wróć</button></div>`;
+    } catch (e) { $("#eErr").textContent = e.message; $("#eGo").disabled = false; }
+  };
+}
+
+/* ---------- USTAWIENIA ---------- */
+function appUstawienia() {
+  const body = appShell("Ustawienia");
+  const st = S.settings;
+  const walls = [["wawel", "Wawel nocą"], ["wisla", "Wisła"], ["rynek", "Rynek"], ["smok", "Smok"], ["hejnal", "Hejnał"], ["huta", "Nowa Huta"]];
+  body.innerHTML = `
+    <div class="card" style="display:flex;gap:14px;align-items:center"><div class="av" style="width:58px;height:58px;${S.me.avatar ? `background-image:url(${esc(S.me.avatar)})` : ""}">${S.me.avatar ? "" : esc(initials(S.me.name))}</div>
+      <div><b style="font-size:17px">${esc(S.me.rp_name || S.me.name)}</b><div class="hint">@${esc(S.me.nick)} · ${fmt(S.me.number)}</div></div></div>
+    <div class="lbl">Tapeta</div><div class="walls">${walls.map(([k, n]) => `<button class="w-${k} ${st.wallpaper === k || (!st.wallpaper && k === "wawel") ? "on" : ""}" data-w="${k}">${n}</button>`).join("")}</div>
+    <button class="btn sec" id="wCustom" style="margin:8px 0 18px">🖼️ Własna tapeta ze zdjęcia</button><input type="file" id="wFile" accept="image/*" hidden>
+    <div class="card">
+      <div class="set"><div class="ic" style="background:#ff9f0a">☀️</div><div class="grow"><div class="lbl" style="margin:0 0 4px">Jasność</div><input type="range" min="30" max="100" step="1" id="sBr" value="${st.brightness ?? 100}"></div></div>
+      <div class="set"><div class="ic" style="background:#5e5ce6">🖱️</div><div class="grow"><div class="lbl" style="margin:0 0 4px">Czułość myszki <span id="sSeV">${((st.sensitivity ?? 100) / 100).toFixed(2)}×</span></div><input type="range" min="25" max="200" step="5" id="sSe" value="${st.sensitivity ?? 100}"></div></div>
+      <div class="set" style="margin-bottom:0"><div class="ic" style="background:#ff375f">🔊</div><div class="grow"><div class="lbl" style="margin:0 0 4px">Głośność</div><input type="range" min="0" max="100" step="1" id="sVo" value="${st.volume ?? 70}"></div></div>
+    </div>
+    <p class="hint">Czułość myszki działa w grach (siła strzału, sterowanie) i w KRKmaps (przesuwanie i przybliżanie mapy).</p>
+    <div class="card hint">📱 TelefonKrakowRP · sieć Kraków RP<br>Telefon jest przypisany tylko do Ciebie. Nowy link (i wylogowanie innych urządzeń): komenda <b>/telefon nowy-link</b> na Discordzie.</div>
+    <button class="btn red" id="logout">Wyloguj z tego urządzenia</button>`;
+  $("#logout").onclick = () => { if (BASE) { localStorage.removeItem(TOKEN_KEY); location.reload(); } else location.href = "/wyloguj"; };
+  $$("[data-w]", body).forEach(b => b.onclick = () => { saveSettings({wallpaper: b.dataset.w}); $$("[data-w]", body).forEach(x => x.classList.toggle("on", x === b)); });
+  $("#wCustom").onclick = () => $("#wFile").click();
+  $("#wFile").onchange = async () => { const f = $("#wFile").files[0]; if (!f) return; try { const p = await uploadPhoto(f); saveSettings({wallpaper: "custom", custom: p.file}); $$("[data-w]", body).forEach(x => x.classList.remove("on")); } catch (e) { fail(e); } };
+  let t;
+  const later = patch => { Object.assign(S.settings, patch); applySettings(); clearTimeout(t); t = setTimeout(() => saveSettings(patch), 400); };
+  $("#sBr").oninput = e => later({brightness: +e.target.value});
+  $("#sSe").oninput = e => { $("#sSeV").textContent = (e.target.value / 100).toFixed(2) + "×"; later({sensitivity: +e.target.value}); };
+  $("#sVo").oninput = e => later({volume: +e.target.value});
+}
+
+const APPS_FN = {
+  bank: appBank, telefon: () => appTelefon(), sms: appSms, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
+  aparat: appAparat, galeria: appGaleria, mapa: appMapa, "112": app112, ustawienia: appUstawienia,
+  golab: () => window.KRKGames.golab(appShell("Gołąb Hop", {bg: "#000"})), golebie: () => window.KRKGames.golebie(appShell("Wściekłe Gołębie", {bg: "#000"})),
+};
+window.KRK = {api, toast, fail, esc, appShell, sfx, tone, S};
+
+/* ---------- na żywo ---------- */
+function connectWs() {
+  if (S.ws && S.ws.readyState <= 1) return;
+  const ws = new WebSocket(BASE ? BASE.replace(/^http/, "ws") + "/ws" : (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  S.ws = ws;
+  ws.onopen = () => { if (token()) ws.send(JSON.stringify({auth: token()})); };
+  ws.onmessage = ev => {
+    let e; try { e = JSON.parse(ev.data); } catch { return; }
+    if (e.type === "sms") {
+      const m = e.sms, other = e.mine ? m.receiver : m.sender;
+      if (S.app === "thread:" + other) {
+        const th = $("#thread"); if (th) { if (th.querySelector(".empty")) th.innerHTML = ""; th.insertAdjacentHTML("beforeend", msgHtml(m)); $("#body").scrollTop = 1e9; }
+        if (!e.mine) { sfx.sms(); api("/api/sms/" + other).catch(() => {}); }
+      } else if (!e.mine) {
+        sfx.sms(); S.unread++; if (!S.app) renderHome();
+        toast(e.name || fmt(m.sender), m.image && !m.body ? "📷 Zdjęcie" : m.body, "💬", "#1677ff", () => openThread(m.sender));
+      }
+    } else if (e.type === "call") {
+      showCall(e.call);
+    } else if (e.type === "radio") {
+      if (S.app === "radio:" + e.message.channel) {
+        const log = $("#rlog"); if (log.querySelector(".empty")) log.innerHTML = "";
+        log.insertAdjacentHTML("beforeend", radioHtml(e.message)); $("#body").scrollTop = 1e9;
+      } else toast("📻 " + ((S.radio.find(c => c.id === e.message.channel) || {}).name || "Radio"), `${e.message.nick}: ${e.message.body}`, "📻", "#1d3a22",
+        () => openRadio(S.radio.find(c => c.id === e.message.channel)));
+      if (e.message.user_id !== S.me.user_id) sfx.radio();
+    } else if (e.type === "bank") {
+      sfx.ok(); toast("Bank Krakowski", `Otrzymano ${zl(e.amount)} od ${nameOf(e.from) || fmt(e.from)}${e.title ? " · " + e.title : ""}`, "💰", "#1767d8", () => openApp("bank"));
+      refreshMe();
+    } else if (e.type === "notify") {
+      toast(e.app === "krakgram" ? "Krakgram" : "Powiadomienie", e.text, e.app === "krakgram" ? "❤️" : "🔔", "#d62976");
+    }
+  };
+  ws.onclose = () => setTimeout(connectWs, 3000);
+}
+
+async function refreshMe() {
+  try {
+    const d = await api("/api/me");
+    Object.assign(S, {me: d.me, wallet: d.wallet, unread: d.unread, radio: d.radio, services: d.services, tracks: d.tracks, session: d.session});
+    if (!S.app) renderHome();
+    return d;
+  } catch {}
+}
+
+/* ---------- aktywacja telefonu ---------- */
+function onboarding(state) {
+  const home = $("#home"); home.innerHTML = ""; $("#app").className = "";
+  const box = document.createElement("div"); box.className = "onb"; box.id = "onb";
+  $("#screen").appendChild(box);
+  const form = () => {
+    box.innerHTML = `<div class="logo">📱</div><h2>TelefonKrakowRP</h2>
+      <p>Aktywuj swój telefon w sieci Kraków RP.<br>Podaj swój <b>główny nick z Discorda</b> – administracja zatwierdzi prośbę i dostaniesz własny numer.</p>
+      <input class="in" id="oNick" placeholder="Nick z Discorda, np. jan_kowalski" maxlength="40" autocomplete="off">
+      <div class="err" id="oErr"></div><button class="btn" id="oGo">Wyślij prośbę</button>
+      <p class="hint" style="margin-top:auto;text-align:center">Masz już telefon? Wpisz <b>/telefon</b> na Discordzie Kraków RP,<br>a bot da Ci prywatny link do Twojego telefonu.</p>`;
+    $("#oGo").onclick = async () => {
+      $("#oErr").textContent = ""; $("#oGo").disabled = true;
+      try { const d = await api("/api/register", {body: {nick: $("#oNick").value}}); pending(d.name); }
+      catch (e) { $("#oErr").textContent = e.message; $("#oGo").disabled = false; }
+    };
+    $("#oNick").onkeydown = e => e.key === "Enter" && $("#oGo").click();
+  };
+  const pending = name => {
+    box.innerHTML = `<div class="logo">⏳</div><h2>Prośba wysłana</h2><div class="spin"></div>
+      <p>Cześć <b>${esc(name)}</b>! Administracja Kraków RP dostała Twoją prośbę na Discordzie.<br><br>
+      Gdy ją zatwierdzi, bot wyśle Ci <b>wiadomość prywatną z linkiem</b> do Twojego telefonu i numerem.<br>Link dostaniesz też komendą <b>/telefon</b>.</p>
+      <button class="btn sec" id="oBack" style="margin-top:auto">Wróć</button>`;
+    $("#oBack").onclick = form;
+  };
+  state === "pending" ? pending("") : form();
+}
+
+async function boot() {
+  tick();
+  if (!BASE && location.hostname.endsWith("github.io")) {
+    document.getElementById("screen").insertAdjacentHTML("beforeend", `<div class="onb"><div class="logo">📡</div><h2>Brak zasięgu</h2>
+      <p>Telefon nie jest jeszcze podłączony do bota Kraków RP.<br>Administracja musi wpisać adres bota w <b>static/config.js</b>.</p></div>`);
+    return;
+  }
+  try {
+    const st = await api("/api/status");
+    if (!st.logged) return onboarding();
+    const d = await refreshMe();
+    if (!d) return onboarding();
+    S.settings = d.settings || {}; applySettings();
+    await loadContacts().catch(() => {});
+    renderHome(); connectWs();
+    if (d.call) showCall(d.call);
+  } catch (e) {
+    $("#home").innerHTML = `<div class="empty" style="padding-top:160px"><b>📵</b>${esc(e.message)}</div>`;
+  }
+}
+boot();
