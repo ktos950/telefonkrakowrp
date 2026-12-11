@@ -100,6 +100,7 @@ const APPS = [
   {id: "sms", name: "SMS", icon: "💬", bg: "linear-gradient(160deg,#5ac8fa,#1677ff)"},
   {id: "krakgram", name: "Krakgram", icon: "📸", bg: "linear-gradient(45deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5)"},
   {id: "bank", name: "Bank", icon: "🏦", bg: "linear-gradient(160deg,#1b5fd1,#0b2d6e)"},
+  {id: "pogoda", name: "Pogoda", icon: "🌤️", bg: "linear-gradient(160deg,#4fb3ff,#1c5fd6)"},
   {id: "radio", name: "Radio", icon: "📻", bg: "linear-gradient(160deg,#3a4a3a,#111a11)"},
   {id: "aparat", name: "Aparat", icon: "📷", bg: "linear-gradient(160deg,#606a7a,#252a33)"},
   {id: "galeria", name: "Galeria", icon: "🖼️", bg: "linear-gradient(160deg,#fff,#dfe7f5)"},
@@ -122,7 +123,8 @@ function renderHome() {
     <div class="widget">
       <div class="wg"><div class="t" id="wgTime">${d.toLocaleTimeString("pl-PL", {hour: "2-digit", minute: "2-digit"})}</div>
         <div class="d cap">${d.toLocaleDateString("pl-PL", {weekday: "long", day: "numeric", month: "long"})}</div>
-        <div class="d" style="margin-top:10px">Kraków · ${S.session ? "🟢 sesja trwa" : "🔴 brak sesji"}</div></div>
+        <div class="d" style="margin-top:8px;cursor:pointer" id="wgWx" data-app="pogoda">${wxShort()}</div>
+        <div class="d" style="margin-top:2px">${S.session ? "🟢 sesja trwa" : "🔴 brak sesji"}</div></div>
       <div class="wg" data-app="bank" style="cursor:pointer"><div class="k">Konto</div><div class="v">${zl(S.wallet.bank)}</div>
         <div class="s">Gotówka ${zl(S.wallet.cash)}</div><div class="s" style="margin-top:8px">${esc(name)}</div><div class="s">${fmt(S.me.number)}</div></div>
     </div>
@@ -692,8 +694,96 @@ function appUstawienia() {
   $("#sVo").oninput = e => later({volume: +e.target.value});
 }
 
+/* ---------- Pogoda Kraków (prawdziwa) i Alert RCB ---------- */
+const WMO = {0: ["Bezchmurnie", "☀️", "🌙"], 1: ["Przeważnie pogodnie", "🌤️", "🌙"], 2: ["Częściowe zachmurzenie", "⛅", "☁️"], 3: ["Pochmurno", "☁️", "☁️"],
+  45: ["Mgła", "🌫️"], 48: ["Szadź i mgła", "🌫️"], 51: ["Słaba mżawka", "🌦️"], 53: ["Mżawka", "🌦️"], 55: ["Gęsta mżawka", "🌧️"],
+  56: ["Marznąca mżawka", "🌧️"], 57: ["Marznąca mżawka", "🌧️"], 61: ["Słaby deszcz", "🌦️"], 63: ["Deszcz", "🌧️"], 65: ["Ulewa", "🌧️"],
+  66: ["Marznący deszcz", "🌧️"], 67: ["Marznący deszcz", "🌧️"], 71: ["Słaby śnieg", "🌨️"], 73: ["Śnieg", "❄️"], 75: ["Śnieżyca", "❄️"],
+  77: ["Ziarna śniegu", "🌨️"], 80: ["Przelotny deszcz", "🌦️"], 81: ["Przelotne opady", "🌧️"], 82: ["Gwałtowna ulewa", "⛈️"],
+  85: ["Przelotny śnieg", "🌨️"], 86: ["Intensywny śnieg", "❄️"], 95: ["Burza", "⛈️"], 96: ["Burza z gradem", "⛈️"], 99: ["Silna burza z gradem", "⛈️"]};
+const wxName = c => (WMO[c] || ["—"])[0];
+const wxIcon = (c, day = true) => { const w = WMO[c] || ["", "🌡️"]; return (!day && w[2]) || w[1]; };
+const AQI = [[20, "Bardzo dobra", "#34c759"], [40, "Dobra", "#9ad94b"], [60, "Umiarkowana", "#ffcc00"], [80, "Słaba", "#ff9500"], [100, "Bardzo słaba", "#ff3b30"], [1e9, "Ekstremalnie zła", "#af52de"]];
+const aqiInfo = v => AQI.find(([max]) => v <= max) || AQI[AQI.length - 1];
+const hhmm = iso => String(iso || "").slice(11, 16);
+function wxShort() { const n = S.wx && S.wx.now; return n ? `${wxIcon(n.code, n.day)} Kraków ${n.temp}°C` : "Kraków"; }
+async function loadWeather(force) {
+  if (!force && S.wx && Date.now() - S.wxAt < 10 * 60e3) return S.wx;
+  try { S.wx = (await api("/api/pogoda")).weather; S.wxAt = Date.now(); const el = $("#wgWx"); if (el) el.textContent = wxShort(); } catch {}
+  return S.wx;
+}
+setInterval(() => { if (S.me) loadWeather(); }, 10 * 60e3);
+
+async function appPogoda() {
+  const body = appShell("Pogoda", {bg: "linear-gradient(180deg,#1c4f9c,#0b1a3a 60%,#070b16)"});
+  body.innerHTML = `<div class="empty">Sprawdzam niebo nad Krakowem…</div>`;
+  const [w, al] = await Promise.all([loadWeather(true), api("/api/alerty").catch(() => ({alerts: []}))]);
+  if (S.app !== "pogoda") return;
+  if (!w) { body.innerHTML = `<div class="empty"><b>🌧️</b>Nie udało się pobrać pogody.<br>Spróbuj za chwilę.</div>`; return; }
+  const n = w.now, today = w.days[0] || {};
+  const night = !n.day;
+  $("#app").style.background = night ? "linear-gradient(180deg,#0d1640,#070b1f 60%,#05070d)"
+    : [0, 1].includes(n.code) ? "linear-gradient(180deg,#2f8cff,#1c5fd6 55%,#0b1a3a)" : "linear-gradient(180deg,#5b6f8f,#2c3a55 55%,#0b1222)";
+  const lo = Math.min(...w.days.map(d => d.min)), hi = Math.max(...w.days.map(d => d.max)), span = Math.max(1, hi - lo);
+  const days = ["Dziś", ...w.days.slice(1).map(d => new Date(d.date + "T12:00").toLocaleDateString("pl-PL", {weekday: "short"}))];
+  const air = w.air ? aqiInfo(w.air.aqi) : null;
+  const alerts = (al.alerts || []).filter(a => a.created_at > Date.now() / 1000 - 3 * 86400);
+  body.innerHTML = `
+    ${alerts.length ? `<div class="wx-alert" id="wxAlert"><b>⚠️ ALERT RCB</b> ${esc(alerts[0].message.slice(0, 90))}${alerts[0].message.length > 90 ? "…" : ""}<span>Dotknij, aby przeczytać</span></div>` : ""}
+    <div class="wx-hero"><div class="wx-city">Kraków</div><div class="wx-temp">${n.temp}°</div>
+      <div class="wx-desc">${wxIcon(n.code, n.day)} ${wxName(n.code)}</div>
+      <div class="wx-hl">Odczuwalna ${n.feels}° · Maks. ${today.max ?? "–"}° Min. ${today.min ?? "–"}°</div></div>
+    <div class="wx-card"><div class="lbl">Najbliższe godziny</div><div class="wx-hours">${w.hours.map((h, i) => `<div><span>${i ? hhmm(h.time) : "Teraz"}</span>
+      <b>${wxIcon(h.code, h.day)}</b>${h.rain >= 20 ? `<i>💧${h.rain}%</i>` : "<i></i>"}<span class="t">${h.temp}°</span></div>`).join("")}</div></div>
+    <div class="wx-card"><div class="lbl">Prognoza na 7 dni</div>${w.days.map((d, i) => `<div class="wx-day"><span class="dn">${days[i]}</span><b>${wxIcon(d.code)}</b>
+      <span class="rp">${d.rain >= 20 ? "💧" + d.rain + "%" : ""}</span><span class="mn">${d.min}°</span>
+      <div class="wx-rng"><i style="left:${(d.min - lo) / span * 100}%;right:${(hi - d.max) / span * 100}%"></i></div><span class="mx">${d.max}°</span></div>`).join("")}</div>
+    <div class="wx-grid">
+      ${air ? `<div class="wx-card wx-air" style="grid-column:1/-1"><div class="lbl">😷 Jakość powietrza (smog)</div>
+        <div style="display:flex;align-items:baseline;gap:10px"><div class="wx-big" style="color:${air[2]}">${w.air.aqi}</div><div><b>${air[1]}</b><div class="hint">PM2.5: ${w.air.pm25} µg/m³ · PM10: ${w.air.pm10} µg/m³</div></div></div>
+        <div class="wx-aqi"><i style="left:${Math.min(100, w.air.aqi)}%"></i></div></div>` : ""}
+      <div class="wx-card"><div class="lbl">💨 Wiatr</div><div class="wx-big">${n.wind}<small> km/h</small></div></div>
+      <div class="wx-card"><div class="lbl">💧 Wilgotność</div><div class="wx-big">${n.humidity}<small>%</small></div></div>
+      <div class="wx-card"><div class="lbl">🌅 Wschód</div><div class="wx-big">${hhmm(today.sunrise)}</div></div>
+      <div class="wx-card"><div class="lbl">🌇 Zachód</div><div class="wx-big">${hhmm(today.sunset)}</div></div>
+      <div class="wx-card"><div class="lbl">🧭 Ciśnienie</div><div class="wx-big">${n.pressure}<small> hPa</small></div></div>
+      <div class="wx-card"><div class="lbl">🌧️ Opad</div><div class="wx-big">${n.rain ?? 0}<small> mm</small></div></div>
+    </div>
+    ${alerts.length ? `<div class="wx-card"><div class="lbl">Ostatnie Alerty RCB</div>${alerts.map(a => `<div class="wx-al" data-al="${a.id}"><b>⚠️ ${esc(a.level || "Alert RCB")}</b>
+      <span>${esc(a.message.slice(0, 80))}${a.message.length > 80 ? "…" : ""}</span><i>${ago(a.created_at)}</i></div>`).join("")}</div>` : ""}
+    <p class="hint" style="text-align:center">Prawdziwa pogoda dla Krakowa · dane: Open-Meteo.com<br>Aktualizacja co 10 minut</p>`;
+  const wa = $("#wxAlert"); if (wa) wa.onclick = () => showRcb(alerts[0], true);
+  $$("[data-al]", body).forEach(el => el.onclick = () => showRcb(alerts.find(a => a.id === +el.dataset.al), true));
+}
+
+const RCB_SEEN = "krp_rcb_seen";
+let rcbLoop = null;
+function rcbSiren() {
+  let n = 0; clearInterval(rcbLoop);
+  const beep = () => { tone([960, 770, 960, 770], .32, "square"); if (++n >= 4) clearInterval(rcbLoop); };
+  beep(); rcbLoop = setInterval(beep, 1400);
+  if (navigator.vibrate) navigator.vibrate([600, 300, 600, 300, 600]);
+}
+function showRcb(a, quiet) {
+  if (!a) return;
+  if (+localStorage.getItem(RCB_SEEN) < a.id) localStorage.setItem(RCB_SEEN, a.id);
+  let box = $("#rcb"); if (!box) { box = document.createElement("div"); box.id = "rcb"; $("#screen").appendChild(box); }
+  const when = new Date(a.created_at * 1000).toLocaleString("pl-PL", {day: "numeric", month: "long", hour: "2-digit", minute: "2-digit"});
+  box.innerHTML = `<div class="rcb-card" style="--c:${esc(a.color || "#ff3b30")}">
+    <div class="rcb-top"><span class="rcb-ic">⚠️</span><div><b>ALERT RCB</b><small>Rządowe Centrum Bezpieczeństwa</small></div></div>
+    <div class="rcb-msg">${esc(a.message)}</div>
+    ${a.location ? `<div class="rcb-row">📍 <span>${esc(a.location)}</span></div>` : ""}
+    ${a.level ? `<div class="rcb-row">🚨 <span>Poziom zagrożenia: <b>${esc(a.level)}</b></span></div>` : ""}
+    ${a.details ? `<div class="rcb-row">🌦️ <span>${esc(a.details)}</span></div>` : ""}
+    <div class="rcb-time">${when}</div>
+    <button class="btn" id="rcbOk">OK, rozumiem</button></div>`;
+  box.className = "show";
+  $("#rcbOk").onclick = () => { box.className = ""; clearInterval(rcbLoop); if (navigator.vibrate) navigator.vibrate(0); };
+  if (!quiet) rcbSiren();
+}
+
 const APPS_FN = {
-  bank: appBank, telefon: () => appTelefon(), sms: appSms, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
+  bank: appBank, telefon: () => appTelefon(), sms: appSms, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
   aparat: appAparat, galeria: appGaleria, mapa: appMapa, "112": app112, ustawienia: appUstawienia,
   golab: () => window.KRKGames.golab(appShell("Gołąb Hop", {bg: "#000"})), golebie: () => window.KRKGames.golebie(appShell("Wściekłe Gołębie", {bg: "#000"})),
 };
@@ -725,6 +815,8 @@ function connectWs() {
       } else toast("📻 " + ((S.radio.find(c => c.id === e.message.channel) || {}).name || "Radio"), `${e.message.nick}: ${e.message.body}`, "📻", "#1d3a22",
         () => openRadio(S.radio.find(c => c.id === e.message.channel)));
       if (e.message.user_id !== S.me.user_id) sfx.radio();
+    } else if (e.type === "rcb") {
+      showRcb(e.alert);
     } else if (e.type === "bank") {
       sfx.ok(); toast("Bank Krakowski", `Otrzymano ${zl(e.amount)} od ${nameOf(e.from) || fmt(e.from)}${e.title ? " · " + e.title : ""}`, "💰", "#1767d8", () => openApp("bank"));
       refreshMe();
@@ -796,6 +888,8 @@ async function boot() {
     await loadContacts().catch(() => {});
     renderHome(); connectWs();
     if (d.call) showCall(d.call);
+    else if (d.alert && d.alert.id > +localStorage.getItem(RCB_SEEN)) showRcb(d.alert);
+    loadWeather();
   } catch (e) {
     $("#home").innerHTML = `<div class="empty" style="padding-top:160px"><b>📵</b>${esc(e.message)}</div>`;
   }
