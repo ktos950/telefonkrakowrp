@@ -1,5 +1,5 @@
 "use strict";
-/* Gry TelefonKrakowRP: „Gołąb Hop” i „Wściekłe Gołębie”. Grafika rysowana w kodzie. */
+/* Gry TelefonKrakowRP: Gołąb Hop, Wściekłe Gołębie, Snake, Saper i 2048. Grafika rysowana w kodzie. */
 (() => {
   const {api, esc, S} = window.KRK;
 
@@ -230,5 +230,192 @@
     });
   }
 
-  window.KRKGames = {golab, golebie};
+  /* ---------- wspólne: klawiatura i przesuwanie palcem ---------- */
+  function controls(el, onDir) {
+    const keys = {ArrowUp: "u", ArrowDown: "d", ArrowLeft: "l", ArrowRight: "r", w: "u", s: "d", a: "l", d: "r", W: "u", S: "d", A: "l", D: "r"};
+    const kd = e => { if (keys[e.key] && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName || "")) { e.preventDefault(); onDir(keys[e.key]); } };
+    let sx = 0, sy = 0;
+    const ts = e => { const t = e.touches ? e.touches[0] : e; sx = t.clientX; sy = t.clientY; };
+    const te = e => {
+      const t = e.changedTouches ? e.changedTouches[0] : e, dx = t.clientX - sx, dy = t.clientY - sy;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+      onDir(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "r" : "l") : (dy > 0 ? "d" : "u"));
+    };
+    window.addEventListener("keydown", kd);
+    el.addEventListener("touchstart", ts, {passive: true}); el.addEventListener("touchend", te);
+    el.addEventListener("pointerdown", e => { if (e.pointerType === "mouse") ts(e); });
+    el.addEventListener("pointerup", e => { if (e.pointerType === "mouse") te(e); });
+    return () => window.removeEventListener("keydown", kd);
+  }
+  function domGame(body, cls) {
+    body.remove();
+    const wrap = document.createElement("div");
+    wrap.className = "game dg " + cls;
+    document.getElementById("app").appendChild(wrap);
+    return wrap;
+  }
+
+  /* ---------- Snake ---------- */
+  function snake(body) {
+    const g = mount(body, "snake"), {wrap, ctx, size} = g;
+    const N = 17;
+    let st;
+    const start = () => {
+      st = {body: [[8, 9], [7, 9], [6, 9]], dir: "r", next: [], food: null, score: 0, t: 0, speed: .14, over: false, started: false};
+      place();
+    };
+    const place = () => { do st.food = [Math.random() * N | 0, Math.random() * N | 0]; while (st.body.some(([x, y]) => x === st.food[0] && y === st.food[1])); };
+    const opp = {u: "d", d: "u", l: "r", r: "l"};
+    const off = controls(wrap, d => {
+      if (st.over) return;
+      st.started = true;
+      const last = st.next.length ? st.next[st.next.length - 1] : st.dir;
+      if (d !== last && d !== opp[last] && st.next.length < 3) st.next.push(d);
+    });
+    const prev = S.cleanup; S.cleanup = () => { prev(); off(); };
+    const pad = document.createElement("div"); pad.className = "dpad";
+    pad.innerHTML = `<button data-d="u">▲</button><button data-d="l">◀</button><button data-d="d">▼</button><button data-d="r">▶</button>`;
+    wrap.appendChild(pad);
+    pad.querySelectorAll("button").forEach(b => b.onpointerdown = e => { e.preventDefault(); e.stopPropagation(); window.dispatchEvent(new KeyboardEvent("keydown", {key: {u: "ArrowUp", d: "ArrowDown", l: "ArrowLeft", r: "ArrowRight"}[b.dataset.d]})); });
+    start();
+    g.loop(dt => {
+      const {w, h} = size();
+      const cell = Math.floor(Math.min(w - 20, h - 190) / N), ox = (w - cell * N) / 2, oy = 54;
+      if (st.started && !st.over && (st.t += dt) >= st.speed) {
+        st.t = 0;
+        if (st.next.length) st.dir = st.next.shift();
+        const [hx, hy] = st.body[0], v = {u: [0, -1], d: [0, 1], l: [-1, 0], r: [1, 0]}[st.dir];
+        const nh = [hx + v[0], hy + v[1]];
+        const eat = nh[0] === st.food[0] && nh[1] === st.food[1];
+        const tail = eat ? st.body : st.body.slice(0, -1);
+        if (nh[0] < 0 || nh[1] < 0 || nh[0] >= N || nh[1] >= N || tail.some(([x, y]) => x === nh[0] && y === nh[1])) {
+          st.over = true; gameOver(wrap, "snake", st.score, "Koniec gry!", start);
+        } else {
+          st.body.unshift(nh);
+          if (eat) { st.score += 10; st.speed = Math.max(.06, st.speed - .004); place(); window.KRK.tone([880, 1320], .05); } else st.body.pop();
+        }
+      }
+      ctx.fillStyle = "#0e1a12"; ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { ctx.fillStyle = (x + y) % 2 ? "#1d3a24" : "#22442a"; ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell); }
+      ctx.font = `${cell * .9}px serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("🥨", ox + (st.food[0] + .5) * cell, oy + (st.food[1] + .55) * cell);
+      st.body.forEach(([x, y], i) => {
+        ctx.fillStyle = i ? `hsl(${130 - Math.min(i, 30)},65%,${48 - Math.min(i, 20) * .6}%)` : "#7cf08f";
+        const r = cell * .28, X = ox + x * cell + 1, Y = oy + y * cell + 1, s2 = cell - 2;
+        ctx.beginPath(); ctx.roundRect(X, Y, s2, s2, r); ctx.fill();
+        if (!i) { ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(X + s2 * .35, Y + s2 * .38, s2 * .1, 0, 7); ctx.arc(X + s2 * .65, Y + s2 * .38, s2 * .1, 0, 7); ctx.fill(); }
+      });
+      ctx.fillStyle = "#fff"; ctx.font = "800 22px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+      ctx.fillText(`🥨 ${st.score}`, ox, 38);
+      if (!st.started) { ctx.textAlign = "center"; ctx.font = "600 15px Segoe UI, sans-serif"; ctx.fillText("Strzałki, WASD, przesunięcie palcem lub przyciski", w / 2, oy + cell * N / 2); }
+    });
+  }
+
+  /* ---------- Saper ---------- */
+  function saper(body) {
+    const wrap = domGame(body, "saper");
+    const W = 9, H = 11, MINES = 15;
+    let st, timer;
+    const prev = S.cleanup; S.cleanup = () => { prev && prev(); clearInterval(timer); };
+    const start = () => {
+      clearInterval(timer);
+      st = {cells: Array.from({length: W * H}, () => ({mine: false, open: false, flag: false, n: 0})), first: true, flagMode: false, over: false, t0: 0, sec: 0, opened: 0};
+      wrap.innerHTML = `<div class="sp-top"><span id="spMines">💣 ${MINES}</span><button class="sp-mode" id="spMode">⛏️ Odkrywanie</button><span id="spTime">⏱ 0</span></div>
+        <div class="sp-grid" style="grid-template-columns:repeat(${W},1fr)">${st.cells.map((_, i) => `<button data-i="${i}"></button>`).join("")}</div>
+        <p class="hint" style="text-align:center">Kliknij, aby odkryć pole. Prawy przycisk albo przytrzymanie stawia flagę 🚩.</p>`;
+      wrap.querySelector("#spMode").onclick = () => { st.flagMode = !st.flagMode; wrap.querySelector("#spMode").textContent = st.flagMode ? "🚩 Flagi" : "⛏️ Odkrywanie"; };
+      wrap.querySelectorAll(".sp-grid button").forEach(b => {
+        const i = +b.dataset.i; let hold = null, held = false;
+        b.onpointerdown = () => { held = false; hold = setTimeout(() => { held = true; flag(i); if (navigator.vibrate) navigator.vibrate(30); }, 420); };
+        b.onpointerup = b.onpointerleave = () => clearTimeout(hold);
+        b.onclick = () => { if (held) return; st.flagMode ? flag(i) : reveal(i); };
+        b.oncontextmenu = e => { e.preventDefault(); flag(i); };
+      });
+    };
+    const nb = i => { const x = i % W, y = i / W | 0, r = []; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if ((dx || dy) && X >= 0 && Y >= 0 && X < W && Y < H) r.push(Y * W + X); } return r; };
+    const plant = safe => {
+      const ban = new Set([safe, ...nb(safe)]); let n = 0;
+      while (n < MINES) { const i = Math.random() * W * H | 0; if (!ban.has(i) && !st.cells[i].mine) { st.cells[i].mine = true; n++; } }
+      st.cells.forEach((c, i) => c.n = nb(i).filter(j => st.cells[j].mine).length);
+      st.t0 = Date.now(); timer = setInterval(() => { st.sec = (Date.now() - st.t0) / 1000 | 0; const el = wrap.querySelector("#spTime"); if (el) el.textContent = "⏱ " + st.sec; }, 500);
+    };
+    const flag = i => { const c = st.cells[i]; if (st.over || c.open) return; c.flag = !c.flag; draw(); };
+    const reveal = i => {
+      if (st.over || st.cells[i].flag) return;
+      if (st.first) { st.first = false; plant(i); }
+      const c = st.cells[i];
+      if (c.open) { // klik w liczbę z kompletem flag odkrywa sąsiadów
+        if (c.n && nb(i).filter(j => st.cells[j].flag).length === c.n) nb(i).forEach(j => { if (!st.cells[j].open && !st.cells[j].flag) reveal(j); });
+        return;
+      }
+      if (c.mine) { c.open = true; c.boom = true; end(false); return; }
+      const stack = [i];
+      while (stack.length) {
+        const k = stack.pop(), q = st.cells[k];
+        if (q.open || q.flag) continue;
+        q.open = true; st.opened++;
+        if (!q.n) stack.push(...nb(k));
+      }
+      if (st.opened === W * H - MINES) end(true); else draw();
+    };
+    const end = win => {
+      st.over = true; clearInterval(timer);
+      st.cells.forEach(c => { if (c.mine) c.open = true; });
+      draw();
+      const score = win ? Math.max(100, 1000 - st.sec * 4) : st.opened;
+      window.KRK.tone(win ? [660, 880, 1320] : [300, 160], .12, win ? "sine" : "sawtooth");
+      setTimeout(() => gameOver(wrap, "saper", score, win ? "Rozbrojone! 🎉" : "Bum! 💥", start), 700);
+    };
+    const COL = ["", "#5ac8fa", "#34c759", "#ff453a", "#bf5af2", "#ff9f0a", "#64d2ff", "#fff", "#8e8e93"];
+    const draw = () => {
+      wrap.querySelectorAll(".sp-grid button").forEach(b => {
+        const c = st.cells[+b.dataset.i];
+        b.className = c.open ? (c.boom ? "op boom" : "op") : "";
+        b.textContent = c.open ? (c.mine ? "💣" : c.n || "") : c.flag ? "🚩" : "";
+        b.style.color = COL[c.n] || "";
+      });
+      const el = wrap.querySelector("#spMines"); if (el) el.textContent = "💣 " + (MINES - st.cells.filter(c => c.flag).length);
+    };
+    start();
+  }
+
+  /* ---------- 2048 ---------- */
+  function g2048(body) {
+    const wrap = domGame(body, "g2048");
+    let st;
+    const start = () => {
+      st = {b: Array(16).fill(0), score: 0, over: false, won: false};
+      add(); add();
+      wrap.innerHTML = `<div class="g4-top"><div><b>2048</b><span>Połącz kafelki aż do 2048!</span></div><div class="g4-sc"><span>WYNIK</span><b id="g4s">0</b></div></div>
+        <div class="g4-grid" id="g4"></div><p class="hint" style="text-align:center">Strzałki, WASD albo przesuwanie palcem / myszką</p>`;
+      draw();
+    };
+    const add = () => { const e = st.b.map((v, i) => v ? -1 : i).filter(i => i >= 0); if (e.length) st.b[e[Math.random() * e.length | 0]] = Math.random() < .9 ? 2 : 4; };
+    const line = d => [0, 1, 2, 3].map(r => [0, 1, 2, 3].map(c => d === "l" ? r * 4 + c : d === "r" ? r * 4 + 3 - c : d === "u" ? c * 4 + r : (3 - c) * 4 + r));
+    const move = d => {
+      if (st.over) return;
+      let moved = false;
+      for (const idx of line(d)) {
+        const vals = idx.map(i => st.b[i]).filter(Boolean), out = [];
+        for (let i = 0; i < vals.length; i++) {
+          if (vals[i] === vals[i + 1]) { out.push(vals[i] * 2); st.score += vals[i] * 2; if (vals[i] * 2 === 2048 && !st.won) { st.won = true; window.KRK.toast("2048!", "Brawo! Grasz dalej o rekord.", "🏆", "#f5b301"); } i++; }
+          else out.push(vals[i]);
+        }
+        idx.forEach((pos, k) => { const v = out[k] || 0; if (st.b[pos] !== v) moved = true; st.b[pos] = v; });
+      }
+      if (!moved) return;
+      add(); draw();
+      const can = st.b.some(v => !v) || st.b.some((v, i) => (i % 4 < 3 && v === st.b[i + 1]) || (i < 12 && v === st.b[i + 4]));
+      if (!can) { st.over = true; setTimeout(() => gameOver(wrap, "2048", st.score, "Brak ruchów!", start), 500); }
+    };
+    const draw = () => {
+      wrap.querySelector("#g4").innerHTML = st.b.map(v => `<div class="t${v > 2048 ? "x" : v}">${v || ""}</div>`).join("");
+      wrap.querySelector("#g4s").textContent = st.score;
+    };
+    const off = controls(wrap, move);
+    S.cleanup = off;
+    start();
+  }
+
+  window.KRKGames = {golab, golebie, snake, saper, g2048};
 })();

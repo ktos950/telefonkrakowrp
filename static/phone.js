@@ -98,6 +98,8 @@ async function saveSettings(patch) {
 const APPS = [
   {id: "telefon", name: "Telefon", icon: "📞", bg: "linear-gradient(160deg,#4cd964,#1fa34a)"},
   {id: "sms", name: "SMS", icon: "💬", bg: "linear-gradient(160deg,#5ac8fa,#1677ff)"},
+  {id: "krakchat", name: "KrakChat", icon: "💭", bg: "linear-gradient(160deg,#00c6ff,#7a3cff 60%,#ff4f9a)"},
+  {id: "eremiza", name: "e-Remiza", icon: "🚒", bg: "linear-gradient(160deg,#ff5f3c,#a3120a)", osp: true},
   {id: "krakgram", name: "Krakgram", icon: "📸", bg: "linear-gradient(45deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5)"},
   {id: "bank", name: "Bank", icon: "🏦", bg: "linear-gradient(160deg,#1b5fd1,#0b2d6e)"},
   {id: "pogoda", name: "Pogoda", icon: "🌤️", bg: "linear-gradient(160deg,#4fb3ff,#1c5fd6)"},
@@ -108,12 +110,16 @@ const APPS = [
   {id: "112", name: "112", icon: "🚨", bg: "linear-gradient(160deg,#ff5a6a,#b3001b)"},
   {id: "golab", name: "Gołąb Hop", icon: "🐦", bg: "linear-gradient(160deg,#ffd166,#f08a24)"},
   {id: "golebie", name: "Wściekłe Gołębie", icon: "🎯", bg: "linear-gradient(160deg,#ff7b54,#b8325a)"},
+  {id: "snake", name: "Snake", icon: "🐍", bg: "linear-gradient(160deg,#4cd964,#0b6b2a)"},
+  {id: "saper", name: "Saper", icon: "💣", bg: "linear-gradient(160deg,#9aa4b5,#3a4252)"},
+  {id: "g2048", name: "2048", icon: "🔢", bg: "linear-gradient(160deg,#f3c55a,#e2873b)"},
   {id: "ustawienia", name: "Ustawienia", icon: "⚙️", bg: "linear-gradient(160deg,#8e8e93,#48484a)"},
 ];
 const DOCK = ["telefon", "sms", "krakgram", "112"];
 
 function iconHtml(a) {
-  const badge = a.id === "sms" && S.unread ? `<span class="badge">${S.unread}</span>` : "";
+  const n = a.id === "sms" ? S.unread : a.id === "krakchat" ? S.chatUnread : 0;
+  const badge = n ? `<span class="badge">${n > 99 ? "99+" : n}</span>` : "";
   return `<button class="ico" data-app="${a.id}"><div class="sq" style="background:${a.bg}">${a.icon}</div><span>${esc(a.name)}</span>${badge}</button>`;
 }
 function renderHome() {
@@ -128,7 +134,7 @@ function renderHome() {
       <div class="wg" data-app="bank" style="cursor:pointer"><div class="k">Konto</div><div class="v">${zl(S.wallet.bank)}</div>
         <div class="s">Gotówka ${zl(S.wallet.cash)}</div><div class="s" style="margin-top:8px">${esc(name)}</div><div class="s">${fmt(S.me.number)}</div></div>
     </div>
-    <div class="grid">${APPS.filter(a => !DOCK.includes(a.id)).map(iconHtml).join("")}</div>
+    <div class="grid">${APPS.filter(a => !DOCK.includes(a.id) && (!a.osp || S.osp)).map(iconHtml).join("")}</div>
     <div class="dock">${DOCK.map(id => iconHtml(APPS.find(a => a.id === id))).join("")}</div>`;
   $$("[data-app]", $("#home")).forEach(b => b.onclick = () => openApp(b.dataset.app));
 }
@@ -252,7 +258,8 @@ async function appTelefon(tab = "kontakty") {
     const show = () => $("#dial").textContent = fmt(v) || v;
     $$("[data-k]", body).forEach(b => b.onclick = () => { if (v.length < 9 && /\d/.test(b.dataset.k)) { v += b.dataset.k; tone([700 + Number(b.dataset.k) * 40], .06); show(); } });
     $("#dialDel").onclick = () => { v = v.slice(0, -1); show(); };
-    $("#dialGo").onclick = () => v.length === 9 ? (v === "112112112" ? openApp("112") : dial(v)) : toast("Telefon", "Wpisz 9 cyfr numeru.", "📞");
+    const SOS = {"112": null, "997": "kmp", "998": "psp", "999": "prm", "981": "pd"};
+    $("#dialGo").onclick = () => v in SOS ? (S.sos = SOS[v], openApp("112")) : v.length === 9 ? (v === "112112112" ? openApp("112") : dial(v)) : toast("Telefon", "Wpisz 9 cyfr numeru albo 112, 997, 998, 999.", "📞");
   }
 }
 function contactForm(number = "") {
@@ -648,17 +655,21 @@ function app112() {
   let svc = null;
   body.innerHTML = `<div class="big112">112</div><p class="hint" style="text-align:center;margin:0 0 16px">Centrum Powiadamiania Ratunkowego Kraków RP<br>${S.session ? "🟢 Sesja trwa – służby odbierają zgłoszenia" : "🔴 Numer działa podczas sesji RP"}</p>
     <div class="svc">${S.services.map(s => `<button data-s="${s.key}"><b>${s.icon}</b><span>${esc(s.name)}</span><small>${esc(s.desc)}</small></button>`).join("")}</div>
+    <div id="ePsp" hidden><div class="lbl">Rodzaj zdarzenia</div><select class="in" id="eKind"><option value="">— wybierz —</option>${(S.ospKinds || []).map(k => `<option>${esc(k)}</option>`).join("")}</select>
+      <div class="lbl">Czy ktoś jest w niebezpieczeństwie?</div><select class="in" id="ePeople"><option value="">— wybierz —</option>${(S.ospPeople || []).map(k => `<option>${esc(k)}</option>`).join("")}</select></div>
     <div class="lbl">Co się stało?</div><textarea class="in" id="eWhat" maxlength="400" placeholder="Opisz krótko sytuację"></textarea>
     <div class="lbl">Gdzie?</div><input class="in" id="eWhere" list="ePl" maxlength="200" placeholder="np. Kazimierz, ul. Zamkowa"><datalist id="ePl">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>
     <div class="err" id="eErr"></div><button class="btn red" id="eGo" style="padding:16px;font-size:16px">🚨 Wyślij zgłoszenie</button>
     <p class="hint" style="margin-top:12px">Zgłoszenie trafia od razu do służb na Discordzie Kraków RP – tak samo jak z panelu 112. Fałszywe zgłoszenia są karane.</p>`;
-  $$("[data-s]", body).forEach(b => b.onclick = () => { svc = b.dataset.s; $$("[data-s]", body).forEach(x => x.classList.toggle("on", x === b)); });
+  const pick = key => { svc = key; $$("[data-s]", body).forEach(x => x.classList.toggle("on", x.dataset.s === key)); $("#ePsp").hidden = key !== "psp"; };
+  $$("[data-s]", body).forEach(b => b.onclick = () => pick(b.dataset.s));
+  if (S.sos) { pick(S.sos); S.sos = null; }
   $("#eGo").onclick = async () => {
     $("#eErr").textContent = "";
     if (!svc) return $("#eErr").textContent = "Wybierz służbę.";
     $("#eGo").disabled = true;
     try {
-      const d = await api("/api/112", {body: {service: svc, what: $("#eWhat").value, where: $("#eWhere").value}});
+      const d = await api("/api/112", {body: {service: svc, what: $("#eWhat").value, where: $("#eWhere").value, kind: $("#eKind").value, people: $("#ePeople").value}});
       tone([960, 760, 960, 760], .2);
       body.innerHTML = `<div class="empty" style="padding-top:70px"><b>✅</b><h2 style="margin:0 0 10px">Zgłoszenie przyjęte</h2>Służba <b>${esc(d.service)}</b> dostała Twoje zgłoszenie.<br>Gdy ktoś ruszy na miejsce, dostaniesz powiadomienie na Discordzie.<br><br><button class="btn sec" onclick="goHome()">Wróć</button></div>`;
     } catch (e) { $("#eErr").textContent = e.message; $("#eGo").disabled = false; }
@@ -782,10 +793,270 @@ function showRcb(a, quiet) {
   if (!quiet) rcbSiren();
 }
 
+/* ---------- KrakChat: czaty prywatne i grupowe ---------- */
+const CHAT_THEMES = {
+  krakow: ["Kraków", "#2f8cff", "#5f5bff"], wisla: ["Wisła", "#14b8a6", "#0e7490"], smok: ["Smok Wawelski", "#22c55e", "#dc2626"],
+  wawel: ["Wawel", "#d4a017", "#b4532a"], roz: ["Róż", "#ec4899", "#a855f7"], zachod: ["Zachód słońca", "#f97316", "#e11d48"],
+  noc: ["Noc nad Rynkiem", "#7c3aed", "#1e3a8a"], las: ["Las Wolski", "#65a30d", "#166534"], mono: ["Klasyczny", "#636a78", "#3a404c"],
+};
+const EMOJI = {
+  "😀": "😀😃😄😁😆😅🤣😂🙂🙃😉😊😇🥰😍🤩😘😗😚😋😛😜🤪😝🤑🤗🤭🤫🤔🤐🤨😐😑😶😏😒🙄😬😮‍💨🤥😌😔😪🤤😴😷🤒🤕🤢🤮🥵🥶🥴😵🤯🤠🥳😎🤓🧐😕😟🙁😮😯😲😳🥺😦😧😨😰😥😢😭😱😖😣😞😓😩😫🥱😤😡😠🤬😈👿💀☠️💩🤡👹👻👽🤖",
+  "👍": "👍👎👌🤌🤏✌️🤞🤟🤘🤙👈👉👆👇☝️✋🤚🖐️🖖👋🤝🙏💪🦾👏🙌👐🤲✍️💅🤳🫶👀👁️👄💋🧠🫀🦷👶🧒👦👧🧑👨👩🧔👴👵👮🕵️💂👷🧑‍🚒🧑‍⚕️🧑‍🍳🧑‍🔧🤵👰🦸🦹🧙🧛🧟",
+  "❤️": "❤️🧡💛💚💙💜🖤🤍🤎💔❣️💕💞💓💗💖💘💝💟💯💢💥💫💦💨💬💭💤✨🔥⭐🌟⚡🎉🎊🎈🎁🏆🥇🥈🥉⚽🏀🏈🎮🎲🎯🎵🎶🎤🎧",
+  "🍕": "🍕🍔🍟🌭🥪🌮🌯🥙🧆🥚🍳🥞🧇🥓🥩🍗🍖🦴🥨🥯🥐🍞🧀🥗🍝🍜🍲🍛🍣🍱🥟🍤🍙🍚🍘🍥🥮🍢🍡🍧🍨🍦🥧🧁🍰🎂🍮🍭🍬🍫🍿🍩🍪☕🍵🧃🥤🍺🍻🥂🍷🥃🍸🍹",
+  "🚗": "🚗🚕🚙🚌🚎🏎️🚓🚑🚒🚐🛻🚚🚛🚜🏍️🛵🚲🛴🚨🚔🚍🚘🚖✈️🚁🚀🛸⛵🚤🛳️🚂🚆🚇🚊🚉🏰🏯🏟️🗽⛪🕌🏠🏡🏢🏥🏦🏨🏪🏫🌉🌃🌆🌇🌌🗺️",
+  "🐶": "🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🙈🙉🙊🐔🐧🐦🐤🦆🦅🦉🦇🐺🐗🐴🦄🐝🐛🦋🐌🐞🐜🐢🐍🦎🐉🐲🦖🐙🦑🦐🦞🦀🐡🐠🐟🐬🐳🐋🦈🐊🌵🎄🌲🌳🌴🌱🌿🍀🌸🌹🌻🌼🌙☀️⛅🌧️⛈️❄️☃️🌈",
+};
+const splitEmoji = s => [...new Intl.Segmenter("pl", {granularity: "grapheme"}).segment(s)].map(x => x.segment);
+const onlyEmoji = t => t.length <= 16 && /^(\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|\s)+$/u.test(t) && !/^[\d#*\s]+$/.test(t);
+const avatar = (u, size = 42) => `<div class="av" style="width:${size}px;height:${size}px;${u && u.avatar ? `background-image:url(${esc(u.avatar)})` : ""}">${u && u.avatar ? "" : esc(initials(u ? u.name : "?"))}</div>`;
+function roomAvatar(r, size = 50) {
+  if (!r.group) return avatar(r.others[0], size);
+  const [a, b] = r.others;
+  return `<div class="gav" style="width:${size}px;height:${size}px">${avatar(a, Math.round(size * .66))}${avatar(b || S.me, Math.round(size * .66))}</div>`;
+}
+function themeVars(t) { const c = CHAT_THEMES[t] || CHAT_THEMES.krakow; return `--c1:${c[1]};--c2:${c[2]}`; }
+
+async function appKrakchat() {
+  S.app = "krakchat";
+  const body = appShell("KrakChat", {action: `<button class="ibtn" id="kcNew" title="Nowa rozmowa">✏️</button>`});
+  body.innerHTML = `<input class="in kc-search" id="kcQ" placeholder="🔍 Szukaj osób z telefonem"><div id="kcPeople" class="kc-people"></div><div id="kcRooms"><div class="empty"><div class="spin"></div></div></div>`;
+  $("#kcNew").onclick = () => pickUser("Nowa rozmowa", u => openDm(u.user_id));
+  let users = [];
+  try {
+    const [r, u] = await Promise.all([api("/api/chat"), api("/api/chat/users")]);
+    users = u.users;
+    if (S.app !== "krakchat") return;
+    $("#kcPeople").innerHTML = users.slice(0, 30).map(x => `<button data-u="${x.user_id}">${avatar(x, 54)}<span>${esc(x.name.split(" ")[0])}</span></button>`).join("")
+      || `<p class="hint">Nikt inny nie ma jeszcze telefonu.</p>`;
+    $$("[data-u]", $("#kcPeople")).forEach(b => b.onclick = () => openDm(b.dataset.u));
+    $("#kcRooms").innerHTML = r.rooms.length ? r.rooms.map(room => {
+      const l = room.last;
+      const who = l && l.kind !== "system" ? (l.user_id === S.me.user_id ? "Ty: " : room.group ? (room.members.find(m => m.user_id === l.user_id) || {name: ""}).name.split(" ")[0] + ": " : "") : "";
+      return `<button class="row kc-room ${room.unread ? "new" : ""}" data-r="${room.id}">${roomAvatar(room)}<div class="grow"><div class="t1">${esc(room.title)}</div>
+        <div class="t2">${l ? esc((who + l.body).slice(0, 60)) : "Nowa grupa"} · ${ago(room.updated)}</div></div>${room.unread ? `<span class="dot" style="background:${(CHAT_THEMES[room.theme] || CHAT_THEMES.krakow)[1]}"></span>` : ""}</button>`;
+    }).join("") : `<div class="empty"><b>💭</b>Nie masz jeszcze rozmów.<br>Wybierz osobę u góry albo kliknij ✏️.</div>`;
+    $$("[data-r]", $("#kcRooms")).forEach(b => b.onclick = () => openRoom(+b.dataset.r));
+  } catch (e) { return fail(e); }
+  $("#kcQ").oninput = () => {
+    const q = $("#kcQ").value.toLowerCase().trim();
+    $$("[data-u]", $("#kcPeople")).forEach(b => { const x = users.find(u => u.user_id === b.dataset.u); b.style.display = !q || (x.name + x.nick + x.number).toLowerCase().includes(q) ? "" : "none"; });
+  };
+}
+
+async function pickUser(title, done, exclude = []) {
+  const box = document.createElement("div"); box.className = "sheet-bg";
+  box.innerHTML = `<div class="sheet"><div class="sheet-h"><b>${esc(title)}</b><button class="ibtn" data-x>✕</button></div>
+    <input class="in" placeholder="🔍 Szukaj po nicku, imieniu lub numerze" id="puQ"><div class="sheet-list" id="puL"><div class="empty"><div class="spin"></div></div></div></div>`;
+  $("#screen").appendChild(box);
+  const close = () => box.remove();
+  box.onclick = e => { if (e.target === box || e.target.closest("[data-x]")) close(); };
+  let users = [];
+  try { users = (await api("/api/chat/users")).users.filter(u => !exclude.includes(u.user_id)); } catch (e) { close(); return fail(e); }
+  const draw = () => {
+    const q = $("#puQ").value.toLowerCase().trim();
+    const list = users.filter(u => !q || (u.name + u.nick + u.number).toLowerCase().includes(q));
+    $("#puL").innerHTML = list.map(u => `<button class="row" data-u="${u.user_id}" style="width:100%;text-align:left">${avatar(u)}<div class="grow"><div class="t1">${esc(u.name)}</div><div class="t2">@${esc(u.nick)} · ${fmt(u.number)}</div></div><span style="font-size:20px">＋</span></button>`).join("")
+      || `<div class="empty">Nikogo nie znaleziono.</div>`;
+    $$("[data-u]", $("#puL")).forEach(b => b.onclick = () => { close(); done(users.find(u => u.user_id === b.dataset.u)); });
+  };
+  $("#puQ").oninput = draw; draw(); $("#puQ").focus();
+}
+
+async function openDm(userId) {
+  try { const d = await api("/api/chat/dm", {body: {user_id: userId}}); openRoom(d.room.id); } catch (e) { fail(e); }
+}
+
+function chatMsgHtml(m, prev, room) {
+  if (m.kind === "system") return `<div class="kc-sys">${esc(m.body)}</div>`;
+  const mine = m.user_id === S.me.user_id;
+  const cont = prev && prev.user_id === m.user_id && prev.kind !== "system" && m.created_at - prev.created_at < 300;
+  const who = room.members.find(x => x.user_id === m.user_id) || {name: "Ktoś"};
+  const big = onlyEmoji(m.body.trim());
+  return `<div class="kc-m ${mine ? "me" : "they"} ${cont ? "cont" : ""}">
+    ${!mine && room.group ? `<div class="kc-av">${cont ? "" : avatar(who, 28)}</div>` : ""}
+    <div>${!mine && room.group && !cont ? `<div class="kc-who">${esc(who.name)}</div>` : ""}
+    <div class="${big ? "kc-big" : "kc-b"}" title="${hm(m.created_at)}">${esc(m.body)}</div></div></div>`;
+}
+
+async function openRoom(id) {
+  if (S.cleanup) { S.cleanup(); S.cleanup = null; }
+  S.app = "room:" + id;
+  let room, msgs;
+  const body = appShell("", {
+    onBack: () => { if (S.cleanup) { S.cleanup(); S.cleanup = null; } appKrakchat(); },
+    titleHtml: `<span id="rmHead" class="kc-head"></span>`,
+    action: `<button class="ibtn" id="rmCall" title="Zadzwoń">📞</button><button class="ibtn" id="rmAdd" title="Dodaj osobę">👤<small>+</small></button><button class="ibtn" id="rmStyle" title="Wygląd rozmowy">🎨</button>`,
+    footer: `<div class="emoji-panel" id="emoPanel" hidden><div class="emo-tabs">${Object.keys(EMOJI).map((k, i) => `<button data-et="${k}" class="${i ? "" : "on"}">${k}</button>`).join("")}</div><div class="emo-grid" id="emoGrid"></div></div>
+      <div class="composer kc-comp"><button class="ibtn" id="emoBtn" title="Emotki">😊</button>
+      <textarea class="in" id="rmIn" rows="1" placeholder="Napisz wiadomość…" maxlength="1000"></textarea><button class="send" id="rmSend"></button></div>`,
+  });
+  $("#app").classList.add("kc-app");
+  body.innerHTML = `<div class="kc-thread" id="rmThread"><div class="empty"><div class="spin"></div></div></div>`;
+  const updateSend = () => { const has = $("#rmIn").value.trim(); $("#rmSend").textContent = has ? "➤" : room.emoji; $("#rmSend").classList.toggle("quick", !has); };
+  const paint = () => {
+    const c = CHAT_THEMES[room.theme] || CHAT_THEMES.krakow;
+    $("#app").style.setProperty("--c1", c[1]); $("#app").style.setProperty("--c2", c[2]);
+    $("#rmHead").innerHTML = `${roomAvatar(room, 34)}<span><b>${esc(room.title)}</b><small>${room.group ? room.members.length + " osób" : "@" + esc(room.others[0] ? room.others[0].nick : "")}</small></span>`;
+    $("#rmCall").style.display = room.group ? "none" : "";
+    updateSend();
+  };
+  const draw = () => {
+    $("#rmThread").innerHTML = msgs.length ? msgs.map((m, i) => chatMsgHtml(m, msgs[i - 1], room)).join("")
+      : `<div class="empty kc-hello">${roomAvatar(room, 80)}<h3>${esc(room.title)}</h3>Przywitaj się! Kliknij ${esc(room.emoji)}, żeby wysłać szybką emotkę.</div>`;
+    body.scrollTop = 1e9;
+  };
+  try { ({room, messages: msgs} = await api("/api/chat/" + id)); } catch (e) { fail(e); return appKrakchat(); }
+  if (S.app !== "room:" + id) return;
+  S.room = {id, setRoom(v) { room = v; paint(); draw(); }, add(m) { if (msgs.some(x => x.id === m.id)) return; msgs.push(m); draw(); }};
+  S.cleanup = () => { S.room = null; $("#app").classList.remove("kc-app"); };
+  paint(); draw(); refreshMe();
+  const send = async text => {
+    if (!text) return;
+    try { const d = await api(`/api/chat/${id}/msg`, {body: {body: text}}); if (S.room) S.room.add(d.message); sfx.ok(); } catch (e) { fail(e); }
+  };
+  $("#rmSend").onclick = () => { const t = $("#rmIn").value.trim(); $("#rmIn").value = ""; updateSend(); send(t || room.emoji); };
+  $("#rmIn").oninput = updateSend;
+  $("#rmIn").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#rmSend").click(); } };
+  const grid = k => { $("#emoGrid").innerHTML = splitEmoji(EMOJI[k]).map(x => `<button>${x}</button>`).join(""); $$("[data-et]").forEach(b => b.classList.toggle("on", b.dataset.et === k)); };
+  grid(Object.keys(EMOJI)[0]);
+  $$("[data-et]").forEach(b => b.onclick = () => grid(b.dataset.et));
+  $("#emoGrid").onclick = e => {
+    if (e.target.tagName !== "BUTTON") return;
+    const inp = $("#rmIn"), p = inp.selectionStart ?? inp.value.length, q = inp.selectionEnd ?? p;
+    inp.value = inp.value.slice(0, p) + e.target.textContent + inp.value.slice(q);
+    inp.selectionStart = inp.selectionEnd = p + e.target.textContent.length; updateSend();
+  };
+  $("#emoBtn").onclick = () => { const p = $("#emoPanel"); p.hidden = !p.hidden; $("#emoBtn").classList.toggle("on", !p.hidden); body.scrollTop = 1e9; };
+  $("#rmCall").onclick = () => room.others[0] && dial(room.others[0].number);
+  $("#rmAdd").onclick = () => pickUser(room.group ? "Dodaj do grupy" : "Utwórz grupę – dodaj osobę", async u => {
+    try {
+      const d = await api(`/api/chat/${id}/add`, {body: {user_id: u.user_id}});
+      toast("KrakChat", room.group ? `Dodano: ${u.name}` : "Utworzono nową grupę", "👥");
+      openRoom(d.room.id);
+    } catch (e) { fail(e); }
+  }, room.members.map(m => m.user_id));
+  $("#rmStyle").onclick = () => roomStyle(room, r => { if (S.room) S.room.setRoom(r); });
+}
+
+function roomStyle(room, done) {
+  const box = document.createElement("div"); box.className = "sheet-bg";
+  const quick = ["👍", "❤️", "😂", "🔥", "🐉", "🍺", "🚓", "🥨", "⚽", "😎", "💯", "🙏"];
+  box.innerHTML = `<div class="sheet"><div class="sheet-h"><b>Wygląd rozmowy</b><button class="ibtn" data-x>✕</button></div>
+    <p class="hint" style="margin-top:0">Zmiany widzą wszyscy w tej rozmowie.</p>
+    ${room.group ? `<div class="lbl">Nazwa grupy</div><div style="display:flex;gap:8px"><input class="in" id="stName" maxlength="40" value="${esc(room.name)}" placeholder="np. Ekipa z Kazimierza" style="margin:0"><button class="btn" id="stNameOk" style="width:auto">Zapisz</button></div>` : ""}
+    <div class="lbl">Motyw</div><div class="kc-themes">${Object.entries(CHAT_THEMES).map(([k, [n, a, b]]) => `<button data-t="${k}" class="${room.theme === k ? "on" : ""}"><i style="background:linear-gradient(135deg,${a},${b})"></i><span>${n}</span></button>`).join("")}</div>
+    <div class="lbl">Szybka emotka</div><div class="kc-quick">${quick.map(q => `<button data-q="${q}" class="${room.emoji === q ? "on" : ""}">${q}</button>`).join("")}</div>
+    ${room.group ? `<div class="lbl">Osoby w grupie (${room.members.length})</div>${room.members.map(m => `<div class="row">${avatar(m, 36)}<div class="grow"><div class="t1">${esc(m.name)}${m.user_id === S.me.user_id ? " (Ty)" : ""}</div><div class="t2">${fmt(m.number)}</div></div></div>`).join("")}
+      <button class="btn red" id="stLeave" style="margin-top:14px">Opuść grupę</button>` : ""}</div>`;
+  $("#screen").appendChild(box);
+  const close = () => box.remove();
+  box.onclick = e => { if (e.target === box || e.target.closest("[data-x]")) close(); };
+  const save = async data => { try { const d = await api(`/api/chat/${room.id}/style`, {body: data}); done(d.room); close(); } catch (e) { fail(e); } };
+  $$("[data-t]", box).forEach(b => b.onclick = () => save({theme: b.dataset.t}));
+  $$("[data-q]", box).forEach(b => b.onclick = () => save({emoji: b.dataset.q}));
+  if (room.group) {
+    $("#stNameOk").onclick = () => save({name: $("#stName").value});
+    $("#stLeave").onclick = async () => {
+      if (!confirm("Opuścić grupę?")) return;
+      try { await api(`/api/chat/${room.id}/leave`, {body: {}}); close(); if (S.cleanup) { S.cleanup(); S.cleanup = null; } appKrakchat(); } catch (e) { fail(e); }
+    };
+  }
+}
+
+function onChatEvent(e) {
+  if (e.type === "chat_room") {
+    if (S.room && S.room.id === e.room.id) S.room.setRoom(e.room);
+    else if (S.app === "krakchat") appKrakchat();
+    return;
+  }
+  const m = e.message, mine = m.user_id === S.me.user_id;
+  if (S.room && S.room.id === e.room) {
+    S.room.add(m);
+    if (!mine) { sfx.sms(); api(`/api/chat/${e.room}/read`, {body: {}}).catch(() => {}); }
+    return;
+  }
+  if (mine) return;
+  S.chatUnread = (S.chatUnread || 0) + 1;
+  if (S.app === "krakchat") appKrakchat(); else if (!S.app) renderHome();
+  sfx.sms();
+  if (m.kind !== "system") api("/api/chat").then(d => {
+    const r = d.rooms.find(x => x.id === e.room); if (!r) return;
+    const who = r.members.find(x => x.user_id === m.user_id) || {name: "KrakChat"};
+    toast(r.group ? r.title : who.name, (r.group ? who.name.split(" ")[0] + ": " : "") + m.body, "💭",
+      (CHAT_THEMES[r.theme] || CHAT_THEMES.krakow)[1], () => { openApp("krakchat"); openRoom(r.id); });
+  }).catch(() => {});
+}
+
+/* ---------- e-Remiza (OSP) ---------- */
+const OSP_ANS = {jade: ["🚒 Jadę", "#34c759"], miejsce: ["📍 Na miejscu", "#2f8cff"], nie: ["❌ Nie jadę", "#ff453a"]};
+let ospLoop = null;
+function ospSiren() {
+  let n = 0; clearInterval(ospLoop);
+  const beep = () => { tone([650, 1000, 650, 1000, 650, 1000], .22, "sawtooth"); if (++n >= 5) clearInterval(ospLoop); };
+  beep(); ospLoop = setInterval(beep, 1500);
+  if (navigator.vibrate) navigator.vibrate([800, 200, 800, 200, 800, 200, 800]);
+}
+function ospCard(a, full) {
+  const go = a.responses.filter(r => r.answer !== "nie");
+  return `<div class="osp-card ${a.active ? "live" : ""}">
+    <div class="osp-h"><span class="osp-badge">${a.active ? "🔴 ALARM" : a.closed_by ? "✅ Zakończony" : "⏱ Archiwum"}</span><span class="hint">${new Date(a.created_at * 1000).toLocaleString("pl-PL", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}</span></div>
+    <h3>🔥 ${esc(a.kind || "Zgłoszenie do Straży Pożarnej")}</h3>
+    <div class="osp-row"><span>📍 Miejsce</span><b>${esc(a.place)}</b></div>
+    <div class="osp-row"><span>📝 Co się dzieje</span><b>${esc(a.what)}</b></div>
+    ${a.people ? `<div class="osp-row"><span>🧍 Osoby zagrożone</span><b>${esc(a.people)}</b></div>` : ""}
+    <div class="osp-row"><span>☎️ Zgłaszający</span><b>${esc(a.caller_name)}${a.caller_phone ? " · " + fmt(a.caller_phone) : ""}</b></div>
+    ${full ? `<div class="osp-row"><span>👨‍🚒 Zastęp (${go.length})</span><b>${a.responses.length ? a.responses.map(r => `<i style="color:${OSP_ANS[r.answer][1]}">${OSP_ANS[r.answer][0].split(" ")[0]} ${esc(r.nick)}</i>`).join(" ") : "Nikt jeszcze nie potwierdził"}</b></div>` : ""}
+    ${a.active ? `<div class="osp-btns">${Object.entries(OSP_ANS).map(([k, [t, c]]) => `<button data-ans="${k}" data-id="${a.id}" class="${a.mine === k ? "on" : ""}" style="--c:${c}">${t}</button>`).join("")}</div>
+      ${full ? `<button class="btn sec osp-end" data-end="${a.id}">Zakończ akcję</button>` : ""}` : a.closed_by ? `<p class="hint">Zakończył(a): ${esc(a.closed_by)}</p>` : ""}
+  </div>`;
+}
+async function ospAnswer(id, answer) {
+  try { await api(`/api/osp/${id}/odp`, {body: {answer}}); sfx.ok(); } catch (e) { fail(e); }
+}
+function bindOsp(root) {
+  $$("[data-ans]", root).forEach(b => b.onclick = () => ospAnswer(b.dataset.id, b.dataset.ans));
+  $$("[data-end]", root).forEach(b => b.onclick = async () => {
+    if (!confirm("Zakończyć akcję ratowniczą?")) return;
+    try { await api(`/api/osp/${b.dataset.end}/koniec`, {body: {}}); } catch (e) { fail(e); }
+  });
+}
+async function appEremiza() {
+  S.app = "eremiza";
+  const body = appShell("e-Remiza", {bg: "linear-gradient(180deg,#3a0d0a,#0c111d 40%)"});
+  body.innerHTML = `<div class="empty"><div class="spin"></div></div>`;
+  let d;
+  try { d = await api("/api/osp"); } catch (e) { return fail(e); }
+  if (S.app !== "eremiza") return;
+  if (!d.osp) { body.innerHTML = `<div class="empty"><b>🚒</b>e-Remiza jest tylko dla członków <b>OSP</b>.<br>Poproś administrację o rangę OSP na Discordzie.</div>`; return; }
+  const live = d.alarms.filter(a => a.active), old = d.alarms.filter(a => !a.active);
+  body.innerHTML = `<div class="osp-top"><div class="osp-logo">🚒</div><div><b>OSP Kraków RP</b><span>${d.crew.length} strażaków · ${d.crew.filter(c => c.online).length} z telefonem online</span></div></div>
+    ${live.length ? live.map(a => ospCard(a, true)).join("") : `<div class="card" style="text-align:center;padding:22px"><div style="font-size:34px">✅</div><b>Brak trwających alarmów</b><div class="hint">Gdy ktoś zgłosi pożar na 998, telefon włączy syrenę.</div></div>`}
+    ${old.length ? `<div class="lbl">Historia wyjazdów</div>` + old.map(a => ospCard(a, true)).join("") : ""}`;
+  bindOsp(body);
+}
+function showOsp(a) {
+  if (!a || !a.active) return;
+  let box = $("#ospAl"); if (!box) { box = document.createElement("div"); box.id = "ospAl"; $("#screen").appendChild(box); }
+  box.innerHTML = `<div class="osp-full"><div class="osp-flash">🚨 ALARM OSP 🚨</div><div class="hint" style="text-align:center;margin-bottom:10px">e-Remiza · zgłoszenie 998</div>
+    ${ospCard(a, false)}<button class="btn sec" id="ospMore" style="margin-top:10px">Otwórz e-Remizę</button></div>`;
+  box.className = "show";
+  const close = () => { box.className = ""; clearInterval(ospLoop); if (navigator.vibrate) navigator.vibrate(0); };
+  $$("[data-ans]", box).forEach(b => b.onclick = async () => { await ospAnswer(b.dataset.id, b.dataset.ans); close(); });
+  $("#ospMore").onclick = () => { close(); openApp("eremiza"); };
+  ospSiren();
+}
+function onOspEvent(e) {
+  if (e.type === "osp") { showOsp(e.alarm); toast("ALARM OSP", `${e.alarm.kind || "Pożar"} · ${e.alarm.place}`, "🚒", "#ff3b30", () => openApp("eremiza")); }
+  if (S.app === "eremiza") appEremiza();
+}
+
 const APPS_FN = {
-  bank: appBank, telefon: () => appTelefon(), sms: appSms, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
+  bank: appBank, telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
   aparat: appAparat, galeria: appGaleria, mapa: appMapa, "112": app112, ustawienia: appUstawienia,
   golab: () => window.KRKGames.golab(appShell("Gołąb Hop", {bg: "#000"})), golebie: () => window.KRKGames.golebie(appShell("Wściekłe Gołębie", {bg: "#000"})),
+  snake: () => window.KRKGames.snake(appShell("Snake", {bg: "#000"})), saper: () => window.KRKGames.saper(appShell("Saper", {bg: "#11151c"})),
+  g2048: () => window.KRKGames.g2048(appShell("2048", {bg: "#1b1712"})),
 };
 window.KRK = {api, toast, fail, esc, appShell, sfx, tone, S};
 
@@ -815,6 +1086,10 @@ function connectWs() {
       } else toast("📻 " + ((S.radio.find(c => c.id === e.message.channel) || {}).name || "Radio"), `${e.message.nick}: ${e.message.body}`, "📻", "#1d3a22",
         () => openRadio(S.radio.find(c => c.id === e.message.channel)));
       if (e.message.user_id !== S.me.user_id) sfx.radio();
+    } else if (e.type === "chat" || e.type === "chat_room") {
+      onChatEvent(e);
+    } else if (e.type === "osp" || e.type === "osp_update") {
+      onOspEvent(e);
     } else if (e.type === "rcb") {
       showRcb(e.alert);
     } else if (e.type === "bank") {
@@ -830,7 +1105,8 @@ function connectWs() {
 async function refreshMe() {
   try {
     const d = await api("/api/me");
-    Object.assign(S, {me: d.me, wallet: d.wallet, unread: d.unread, radio: d.radio, services: d.services, tracks: d.tracks, session: d.session});
+    Object.assign(S, {me: d.me, wallet: d.wallet, unread: d.unread, radio: d.radio, services: d.services, tracks: d.tracks, session: d.session,
+      chatUnread: d.chat_unread || 0, osp: !!d.osp, ospKinds: d.osp_kinds || [], ospPeople: d.osp_people || []});
     if (!S.app) renderHome();
     return d;
   } catch {}
@@ -888,6 +1164,7 @@ async function boot() {
     await loadContacts().catch(() => {});
     renderHome(); connectWs();
     if (d.call) showCall(d.call);
+    else if (d.osp_alarm) showOsp(d.osp_alarm);
     else if (d.alert && d.alert.id > +localStorage.getItem(RCB_SEEN)) showRcb(d.alert);
     loadWeather();
   } catch (e) {
