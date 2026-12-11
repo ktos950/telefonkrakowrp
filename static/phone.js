@@ -431,7 +431,7 @@ function bindPosts(root, posts) {
       const text = $("input", cb).value.trim(); if (!text) return;
       try { const d = await api(`/api/posts/${p.id}/comment`, {body: {body: text}}); rerender(d.post); } catch (e) { fail(e); }
     };
-    $("button", cb).onclick = post; $("input", cb).onkeydown = e => e.key === "Enter" && post();
+    $("button", cb).onclick = post; $("input", cb).onkeydown = e => { if (e.key === "Enter") post(); };
     const del = $(`[data-delp]`, el);
     if (del) del.onclick = async () => { if (confirm("Usunąć post?")) { await api(`/api/posts/${p.id}`, {method: "DELETE"}).catch(fail); el.remove(); } };
     const play = $(`[data-play]`, el);
@@ -501,7 +501,7 @@ async function openRadio(ch) {
     $("#rIn").value = "";
     try { await api("/api/radio/" + ch.id, {body: {body: text}}); } catch (e) { fail(e); }
   };
-  $("#rGo").onclick = go; $("#rIn").onkeydown = e => e.key === "Enter" && go();
+  $("#rGo").onclick = go; $("#rIn").onkeydown = e => { if (e.key === "Enter") go(); };
 }
 const radioHtml = m => `<div class="rmsg"><small>${hm(m.created_at)} · ${esc(m.nick)} (${fmt(m.number)})</small>${esc(m.body)}</div>`;
 
@@ -760,7 +760,7 @@ function onboarding(state) {
       try { const d = await api("/api/register", {body: {nick: $("#oNick").value}}); pending(d.name); }
       catch (e) { $("#oErr").textContent = e.message; $("#oGo").disabled = false; }
     };
-    $("#oNick").onkeydown = e => e.key === "Enter" && $("#oGo").click();
+    $("#oNick").onkeydown = e => { if (e.key === "Enter") $("#oGo").click(); };
   };
   const pending = name => {
     box.innerHTML = `<div class="logo">⏳</div><h2>Prośba wysłana</h2><div class="spin"></div>
