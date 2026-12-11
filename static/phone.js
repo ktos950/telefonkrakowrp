@@ -99,6 +99,7 @@ const APPS = [
   {id: "telefon", name: "Telefon", icon: "📞", bg: "linear-gradient(160deg,#4cd964,#1fa34a)"},
   {id: "sms", name: "SMS", icon: "💬", bg: "linear-gradient(160deg,#5ac8fa,#1677ff)"},
   {id: "krakchat", name: "KrakChat", icon: "💭", bg: "linear-gradient(160deg,#00c6ff,#7a3cff 60%,#ff4f9a)"},
+  {id: "policja", name: "Policja", icon: "👮", bg: "linear-gradient(160deg,#2f6bff,#0b2a6e)", police: true},
   {id: "eremiza", name: "e-Remiza", icon: "🚒", bg: "linear-gradient(160deg,#ff5f3c,#a3120a)", osp: true},
   {id: "krakgram", name: "Krakgram", icon: "📸", bg: "linear-gradient(45deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5)"},
   {id: "bank", name: "Bank", icon: "🏦", bg: "linear-gradient(160deg,#1b5fd1,#0b2d6e)"},
@@ -134,7 +135,7 @@ function renderHome() {
       <div class="wg" data-app="bank" style="cursor:pointer"><div class="k">Konto</div><div class="v">${zl(S.wallet.bank)}</div>
         <div class="s">Gotówka ${zl(S.wallet.cash)}</div><div class="s" style="margin-top:8px">${esc(name)}</div><div class="s">${fmt(S.me.number)}</div></div>
     </div>
-    <div class="grid">${APPS.filter(a => !DOCK.includes(a.id) && (!a.osp || S.osp)).map(iconHtml).join("")}</div>
+    <div class="grid">${APPS.filter(a => !DOCK.includes(a.id) && (!a.osp || S.osp) && (!a.police || S.police)).map(iconHtml).join("")}</div>
     <div class="dock">${DOCK.map(id => iconHtml(APPS.find(a => a.id === id))).join("")}</div>`;
   $$("[data-app]", $("#home")).forEach(b => b.onclick = () => openApp(b.dataset.app));
 }
@@ -1094,8 +1095,273 @@ function onOspEvent(e) {
   if (S.app === "eremiza") appEremiza();
 }
 
+/* ---------- POLICJA: dyspozytornia, patrole, raporty, kartoteka ---------- */
+const ST_COLOR = {wolny: "#34c759", dojazd: "#ffcc00", miejsce: "#2f8cff", poscig: "#ff3b30", przerwa: "#8e8e93", niedostepny: "#5a5f6b"};
+const ST_ICON = {wolny: "🟢", dojazd: "🚨", miejsce: "📍", poscig: "🏁", przerwa: "☕", niedostepny: "⛔"};
+const ST_SHORT = {wolny: "Wolny", dojazd: "Dojazd", miejsce: "Na miejscu", poscig: "Pościg", przerwa: "Przerwa", niedostepny: "Niedostępny"};
+const CALL_ST = {nowe: ["NOWE", "#ff3b30"], przyjete: ["W REALIZACJI", "#ffcc00"], zakonczone: ["ZAKOŃCZONE", "#34c759"]};
+let PD = null;
+
+async function appPolicja(tab) {
+  S.app = "policja";
+  tab = tab || S.polTab || "dysp";
+  S.polTab = tab;
+  const body = appShell("Policja", {bg: "linear-gradient(180deg,#0b1d3d,#0c111d 40%)",
+    action: `<button class="ibtn pol-sos" id="polSos" title="Wezwij wsparcie">🆘</button>`});
+  body.innerHTML = `<div class="empty"><div class="spin"></div></div>`;
+  try { PD = await api("/api/policja"); } catch (e) { return fail(e); }
+  if (S.app !== "policja") return;
+  if (!PD.police) { body.innerHTML = `<div class="empty"><b>👮</b>Aplikacja Policja jest tylko dla funkcjonariuszy.<br>Poproś administrację o rangę policji.</div>`; $("#polSos").remove(); return; }
+  $("#polSos").onclick = polSos;
+  const tabs = [["dysp", "📻 Dyspozytor"], ["patrole", "🚓 Patrole"], ["raporty", "📝 Raporty"], ["kartoteka", "📂 Kartoteka"]];
+  body.innerHTML = `<div class="tabs pol-tabs">${tabs.map(([k, n]) => `<button data-pt="${k}" class="${k === tab ? "on" : ""}">${n}</button>`).join("")}</div><div id="polBody"></div>`;
+  $$("[data-pt]", body).forEach(b => b.onclick = () => appPolicja(b.dataset.pt));
+  ({dysp: polDysp, patrole: polPatrole, raporty: polRaporty, kartoteka: polKartoteka})[tab]($("#polBody"));
+}
+const polReload = () => { if (S.app === "policja") appPolicja(S.polTab); };
+const myPatrol = () => PD.patrols.find(p => p.id === PD.my_patrol);
+
+function patrolCard(p, opts = {}) {
+  const mine = p.id === PD.my_patrol;
+  return `<div class="pol-patrol ${mine ? "mine" : ""}" style="--st:${ST_COLOR[p.status] || "#888"}">
+    <div class="pp-h"><b>${esc(p.callsign)}</b><span class="pp-st">${ST_ICON[p.status] || ""} ${esc(p.status_name)}</span></div>
+    <div class="hint">🚓 ${esc(p.vehicle)} · w służbie od ${hm(p.since)}</div>
+    <div class="pp-crew">${p.members.map(m => `<span class="${m.online ? "on" : ""}">👮 ${esc(m.name)}</span>`).join("")}</div>
+    ${p.call ? `<div class="pp-call">➡️ Zgłoszenie #${p.call.id}: ${esc(p.call.place)}</div>` : ""}
+    ${opts.status && mine ? `<div class="pp-status">${Object.keys(PD.statuses).map(k => `<button data-st="${k}" class="${p.status === k ? "on" : ""}" style="--c:${ST_COLOR[k]}">${ST_ICON[k]} ${ST_SHORT[k] || k}</button>`).join("")}</div>` : ""}
+    ${opts.join && !mine ? `<button class="btn sec pp-join" data-join="${p.id}">➕ Dołącz do patrolu</button>` : ""}
+  </div>`;
+}
+function bindPatrol(root) {
+  $$("[data-st]", root).forEach(b => b.onclick = async () => { try { await api(`/api/policja/patrol/${PD.my_patrol}/status`, {body: {status: b.dataset.st}}); radioBeep(); polReload(); } catch (e) { fail(e); } });
+  $$("[data-join]", root).forEach(b => b.onclick = async () => { try { await api(`/api/policja/patrol/${b.dataset.join}/dolacz`, {body: {}}); polReload(); } catch (e) { fail(e); } });
+}
+const radioBeep = () => tone([1200, 900], .06, "square", .02);
+
+function callCard(c) {
+  const [stn, stc] = CALL_ST[c.status] || ["", "#888"];
+  const mine = myPatrol();
+  let btns = "";
+  if (c.status !== "zakonczone") {
+    if (PD.dispatcher && PD.patrols.length) btns += `<select class="in pc-sel" data-assign="${c.id}"><option value="">📻 Przydziel patrol…</option>${PD.patrols.map(p => `<option value="${p.id}" ${c.patrol_id === p.id ? "selected" : ""}>${esc(p.callsign)} – ${esc(PD.statuses[p.status].split(" –")[0])}</option>`).join("")}</select>`;
+    if (mine && c.patrol_id !== mine.id) btns += `<button class="btn green" data-take="${c.id}">🚓 Przyjmij (${esc(mine.callsign)})</button>`;
+    if (c.status === "przyjete" && (PD.dispatcher || (mine && c.patrol_id === mine.id))) btns += `<button class="btn sec" data-done="${c.id}">✅ Zakończ</button>`;
+  }
+  return `<div class="pol-call" style="--c:${stc}">
+    <div class="pc-h"><span class="pc-st">${stn}</span>${c.priority === "pilny" ? `<span class="pc-pri">PILNE</span>` : ""}<span class="hint">#${c.id} · ${hm(c.created_at)}</span></div>
+    <div class="pc-place">📍 ${esc(c.place)}</div><div class="pc-what">${esc(c.what)}</div>
+    <div class="hint">☎️ ${esc(c.caller_name || "—")}${c.caller_phone ? " · " + fmt(c.caller_phone) : ""}${c.patrol ? ` · 🚓 <b>${esc(c.patrol)}</b>` : ""}</div>
+    ${c.note ? `<div class="hint">📝 ${esc(c.note)}</div>` : ""}
+    ${btns ? `<div class="pc-btns">${btns}</div>` : ""}</div>`;
+}
+
+function polDysp(el) {
+  const mine = myPatrol(), open = PD.calls.filter(c => c.status !== "zakonczone"), done = PD.calls.filter(c => c.status === "zakonczone");
+  el.innerHTML = `
+    ${mine ? patrolCard(mine, {status: true}) : `<div class="card pol-nopat">🚓 Nie jesteś w patrolu.<button class="btn" id="goPat" style="margin-top:8px">Wejdź do patrolu</button></div>`}
+    <div class="pol-sum"><div><b>${open.filter(c => c.status === "nowe").length}</b><span>nowe</span></div><div><b>${open.filter(c => c.status === "przyjete").length}</b><span>w realizacji</span></div>
+      <div><b>${PD.patrols.length}</b><span>patroli</span></div><div><b>${PD.officers.filter(o => o.online).length}</b><span>online</span></div></div>
+    ${PD.dispatcher ? `<button class="btn sec" id="newCall" style="margin-bottom:12px">➕ Nowe zdarzenie (dyspozytor)</button>` : ""}
+    <div class="lbl">Zgłoszenia</div>${open.map(callCard).join("") || `<div class="card hint" style="text-align:center">Brak otwartych zgłoszeń 👍</div>`}
+    ${done.length ? `<div class="lbl">Zakończone</div>${done.slice(0, 8).map(callCard).join("")}` : ""}
+    <div class="lbl">📻 Dziennik radiowy</div><div class="pol-log">${PD.log.map(l => `<div class="lg-${l.kind}"><i>${hm(l.created_at)}</i>${esc(l.text)}</div>`).join("") || `<p class="hint">Pusto.</p>`}</div>`;
+  if ($("#goPat")) $("#goPat").onclick = () => appPolicja("patrole");
+  bindPatrol(el);
+  $$("[data-assign]", el).forEach(s => s.onchange = async () => { if (!s.value) return; try { await api(`/api/policja/zgloszenie/${s.dataset.assign}/przydziel`, {body: {patrol_id: +s.value}}); radioBeep(); polReload(); } catch (e) { fail(e); } });
+  $$("[data-take]", el).forEach(b => b.onclick = async () => { try { await api(`/api/policja/zgloszenie/${b.dataset.take}/przydziel`, {body: {}}); radioBeep(); polReload(); } catch (e) { fail(e); } });
+  $$("[data-done]", el).forEach(b => b.onclick = async () => {
+    const note = prompt("Krótko: jak zakończyła się interwencja?", "") ; if (note === null) return;
+    try { await api(`/api/policja/zgloszenie/${b.dataset.done}/zakoncz`, {body: {note}}); polReload(); } catch (e) { fail(e); }
+  });
+  if ($("#newCall")) $("#newCall").onclick = () => polSheet("Nowe zdarzenie", `
+    <div class="lbl">Miejsce</div><input class="in" id="ncPlace" maxlength="200" list="ncPl" placeholder="np. Rynek Główny"><datalist id="ncPl">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>
+    <div class="lbl">Co się dzieje</div><textarea class="in" id="ncWhat" maxlength="600" placeholder="Opis zdarzenia"></textarea>
+    <div class="lbl">Priorytet</div><select class="in" id="ncPri">${PD.priorities.map(p => `<option ${p === "normalny" ? "selected" : ""}>${p}</option>`).join("")}</select>
+    <button class="btn red" id="ncGo">📻 Nadaj zdarzenie</button>`, box => {
+      $("#ncGo", box).onclick = async () => { try { await api("/api/policja/zgloszenie", {body: {place: $("#ncPlace", box).value, what: $("#ncWhat", box).value, priority: $("#ncPri", box).value}}); box.remove(); polReload(); } catch (e) { fail(e); } };
+    });
+}
+
+function polPatrole(el) {
+  const mine = myPatrol();
+  el.innerHTML = `${mine ? `<div class="lbl">Twój patrol</div>${patrolCard(mine, {status: true})}<button class="btn sec" id="leavePat" style="margin-bottom:12px">🚪 Zejdź ze służby / opuść patrol</button>`
+      : `<button class="btn" id="newPat" style="margin-bottom:12px">🚓 Utwórz patrol</button>`}
+    <div class="lbl">Patrole w służbie (${PD.patrols.length})</div>
+    ${PD.patrols.filter(p => p.id !== PD.my_patrol).map(p => patrolCard(p, {join: true})).join("") || (mine ? "" : `<div class="card hint" style="text-align:center">Nikt nie jest w patrolu.</div>`)}
+    <div class="lbl">Funkcjonariusze z telefonem (${PD.officers.length})</div>
+    <div class="pol-off">${PD.officers.map(o => `<div class="row"><div class="av">${esc(initials(o.name))}</div><div class="grow"><div class="t1">${esc(o.name)}</div><div class="t2">@${esc(o.nick)} · ${o.busy ? "🚓 w patrolu" : "wolny"}</div></div><span style="color:${o.online ? "#34c759" : "#5a5f6b"}">●</span></div>`).join("")}</div>`;
+  bindPatrol(el);
+  if ($("#leavePat")) $("#leavePat").onclick = async () => { try { await api("/api/policja/patrol/opusc", {body: {}}); polReload(); } catch (e) { fail(e); } };
+  if ($("#newPat")) $("#newPat").onclick = () => {
+    const others = PD.officers.filter(o => o.user_id !== S.me.user_id);
+    polSheet("Nowy patrol", `
+      <div class="lbl">Kryptonim</div><input class="in" id="npCall" maxlength="16" placeholder="np. KRK-01" value="KRK-${String(PD.patrols.length + 1).padStart(2, "0")}">
+      <div class="lbl">Pojazd</div><select class="in" id="npVeh">${PD.vehicles.map(v => `<option>${esc(v)}</option>`).join("")}</select>
+      <div class="lbl">Kto jedzie z Tobą</div><div class="pol-pick">${others.map(o => `<label><input type="checkbox" value="${o.user_id}"><span>${esc(o.name)}${o.busy ? " <i>(w innym patrolu)</i>" : ""}</span></label>`).join("") || `<p class="hint">Brak innych policjantów z telefonem – możesz jechać sam.</p>`}</div>
+      <button class="btn" id="npGo">🚓 Rozpocznij służbę</button>`, box => {
+        $("#npGo", box).onclick = async () => {
+          const members = $$("input:checked", box).map(i => i.value);
+          try { await api("/api/policja/patrol", {body: {callsign: $("#npCall", box).value, vehicle: $("#npVeh", box).value, members}}); box.remove(); radioBeep(); polReload(); } catch (e) { fail(e); }
+        };
+      });
+  };
+}
+
+async function polRaporty(el) {
+  el.innerHTML = `<button class="btn" id="newRep" style="margin-bottom:10px">📝 Napisz raport</button>
+    <div class="tabs" style="margin-bottom:10px"><button data-rf="0" class="${S.repMine ? "" : "on"}">Wszystkie</button><button data-rf="1" class="${S.repMine ? "on" : ""}">Moje</button></div><div id="repList"><div class="empty"><div class="spin"></div></div></div>`;
+  $$("[data-rf]", el).forEach(b => b.onclick = () => { S.repMine = b.dataset.rf === "1"; polRaporty(el); });
+  $("#newRep").onclick = newReport;
+  try {
+    const d = await api("/api/policja/raporty" + (S.repMine ? "?moje=1" : ""));
+    $("#repList").innerHTML = d.reports.map(r => `<button class="pol-rep" data-rep="${r.id}">
+      ${r.photos[0] ? `<img src="${BASE}/u/${esc(r.photos[0])}" alt="">` : `<div class="pr-ic">📝</div>`}
+      <div class="grow"><div class="pr-k">${esc(r.kind)} · #${r.id}</div><b>${esc(r.title)}</b><div class="hint">${esc(r.author)}${r.patrol ? " · " + esc(r.patrol) : ""} · ${ago(r.created_at)}${r.photos.length ? ` · 📷 ${r.photos.length}` : ""}</div></div></button>`).join("")
+      || `<div class="empty"><b>📝</b>Brak raportów.</div>`;
+    $$("[data-rep]", el).forEach(b => b.onclick = () => openReport(+b.dataset.rep));
+  } catch (e) { fail(e); }
+}
+function newReport() {
+  let files = [];
+  polSheet("Nowy raport", `
+    <div class="lbl">Rodzaj</div><select class="in" id="rpKind">${PD.report_kinds.map(k => `<option>${esc(k)}</option>`).join("")}</select>
+    <div class="lbl">Tytuł</div><input class="in" id="rpTitle" maxlength="100" placeholder="np. Zatrzymanie kierowcy pod wpływem">
+    <div class="lbl">Miejsce</div><input class="in" id="rpPlace" maxlength="150" list="rpPl" placeholder="np. ul. Floriańska"><datalist id="rpPl">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>
+    <div class="lbl">Uczestnicy (zatrzymani, świadkowie)</div><input class="in" id="rpPeople" maxlength="400" placeholder="np. Jan Nowak – zatrzymany">
+    <div class="lbl">Przebieg zdarzenia</div><textarea class="in" id="rpBody" maxlength="3000" rows="6" placeholder="Opisz dokładnie, co się wydarzyło…"></textarea>
+    <div class="lbl">Zdjęcia (max 4)</div><div class="rp-photos" id="rpPh"></div>
+    <input type="file" id="rpFile" accept="image/*" multiple hidden>
+    <div class="err" id="rpErr"></div><button class="btn" id="rpGo">📤 Wyślij raport</button>
+    <p class="hint">Raport trafi do wszystkich policjantów w aplikacji${myPatrol() ? ` jako patrol ${esc(myPatrol().callsign)}` : ""} i na kanał raportów na Discordzie.</p>`, box => {
+      const draw = () => {
+        $("#rpPh", box).innerHTML = files.map((f, i) => `<div style="background-image:url(${URL.createObjectURL(f)})"><button data-rm="${i}">✕</button></div>`).join("") + (files.length < 4 ? `<button id="rpAdd">📷<span>Dodaj</span></button>` : "");
+        $$("[data-rm]", box).forEach(b => b.onclick = () => { files.splice(+b.dataset.rm, 1); draw(); });
+        if ($("#rpAdd", box)) $("#rpAdd", box).onclick = () => $("#rpFile", box).click();
+      };
+      draw();
+      $("#rpFile", box).onchange = e => { files = files.concat([...e.target.files]).slice(0, 4); e.target.value = ""; draw(); };
+      $("#rpGo", box).onclick = async () => {
+        const form = new FormData();
+        for (const [k, id] of [["kind", "rpKind"], ["title", "rpTitle"], ["place", "rpPlace"], ["people", "rpPeople"], ["body", "rpBody"]]) form.append(k, $("#" + id, box).value);
+        files.forEach(f => form.append("photos", f));
+        $("#rpGo", box).disabled = true; $("#rpErr", box).textContent = "";
+        try { const d = await api("/api/policja/raporty", {form}); box.remove(); toast("Raport wysłany", d.report.title, "📝", "#2f8cff"); S.repMine = false; appPolicja("raporty"); }
+        catch (e) { $("#rpErr", box).textContent = e.message; $("#rpGo", box).disabled = false; }
+      };
+    });
+}
+async function openReport(id) {
+  let r;
+  try { r = (await api("/api/policja/raporty/" + id)).report; } catch (e) { return fail(e); }
+  polSheet(`Raport #${r.id}`, `<div class="pr-k">${esc(r.kind)}</div><h3 style="margin:4px 0 8px">${esc(r.title)}</h3>
+    <div class="osp-row"><span>👮 Autor</span><b>${esc(r.author)}${r.patrol ? " · " + esc(r.patrol) : ""}</b></div>
+    <div class="osp-row"><span>🕒 Data</span><b>${new Date(r.created_at * 1000).toLocaleString("pl-PL")}</b></div>
+    ${r.place ? `<div class="osp-row"><span>📍 Miejsce</span><b>${esc(r.place)}</b></div>` : ""}
+    ${r.people ? `<div class="osp-row"><span>👥 Uczestnicy</span><b>${esc(r.people)}</b></div>` : ""}
+    <div class="pr-body">${esc(r.body)}</div>
+    ${r.photos.map(p => `<img class="pr-img" src="${BASE}/u/${esc(p)}" alt="">`).join("")}`);
+}
+
+function polKartoteka(el) {
+  el.innerHTML = `<div class="pol-search"><input class="in" id="kq" placeholder="🔍 Imię i nazwisko, nick lub numer"><button class="btn" id="kgo">Szukaj</button></div>
+    <div class="pol-search"><input class="in" id="kplate" placeholder="🚗 Tablice, np. KR 12345"><button class="btn sec" id="kpgo">Sprawdź</button></div>
+    <div id="kRes"></div><div class="lbl">🚨 Lista poszukiwanych</div><div id="kWanted"><div class="spin"></div></div>`;
+  const search = async () => {
+    try {
+      const d = await api("/api/policja/szukaj?q=" + encodeURIComponent($("#kq").value));
+      $("#kRes").innerHTML = d.people.map(p => `<button class="row" data-pp="${p.user_id}" style="width:100%;text-align:left"><div class="av">${esc(initials(p.name))}</div><div class="grow"><div class="t1">${esc(p.name)}${p.wanted ? " <span class='pol-w'>POSZUKIWANY</span>" : ""}</div><div class="t2">${esc(p.birth || "brak dowodu")}</div></div>›</button>`).join("") || `<p class="hint">Nikogo nie znaleziono.</p>`;
+      $$("[data-pp]", el).forEach(b => b.onclick = () => openPerson(b.dataset.pp));
+    } catch (e) { fail(e); }
+  };
+  $("#kgo").onclick = search; $("#kq").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); search(); } };
+  const plate = async () => {
+    try {
+      const v = (await api("/api/policja/pojazd?plate=" + encodeURIComponent($("#kplate").value))).vehicle;
+      $("#kRes").innerHTML = v ? `<div class="card ${v.wanted ? "pol-wcard" : ""}"><b>🚗 ${esc(v.plate)}</b> · ${esc(v.model)}<div class="hint">Właściciel: ${esc(v.owner_name)}${v.wanted ? " · 🚨 POSZUKIWANY" : ""}</div><button class="btn sec" data-pp="${v.user_id}" style="margin-top:8px">📂 Kartoteka właściciela</button></div>`
+        : `<div class="card">❌ Brak pojazdu o tych tablicach w rejestrze.</div>`;
+      $$("[data-pp]", el).forEach(b => b.onclick = () => openPerson(b.dataset.pp));
+    } catch (e) { fail(e); }
+  };
+  $("#kpgo").onclick = plate; $("#kplate").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); plate(); } };
+  api("/api/policja/poszukiwani").then(d => {
+    $("#kWanted").innerHTML = d.wanted.map(w => `<button class="row" data-pp="${w.user_id}" style="width:100%;text-align:left"><div class="av" style="background:#ff3b30">🚨</div><div class="grow"><div class="t1">${esc(w.name)}</div><div class="t2">${esc(w.reason)}</div></div>›</button>`).join("") || `<p class="hint">Nikt nie jest poszukiwany.</p>`;
+    $$("[data-pp]", $("#kWanted")).forEach(b => b.onclick = () => openPerson(b.dataset.pp));
+  }).catch(() => {});
+}
+async function openPerson(uid) {
+  let p;
+  try { p = (await api("/api/policja/osoba/" + uid)).person; } catch (e) { return fail(e); }
+  const card = p.cards[0];
+  const box = polSheet("Kartoteka", `
+    <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px"><div class="av" style="width:56px;height:56px;${p.avatar ? `background-image:url(${esc(p.avatar)})` : ""}">${p.avatar ? "" : esc(initials(card ? card.full_name : p.discord))}</div>
+      <div><b style="font-size:18px">${esc(card ? card.full_name : "Brak dowodu")}</b><div class="hint">@${esc(p.discord)}${p.number ? " · 📱 " + fmt(p.number) : ""}</div></div></div>
+    ${p.wanted.length ? p.wanted.map(w => `<div class="pol-wcard card">🚨 <b>POSZUKIWANY</b> (postać ${w.slot}): ${esc(w.reason)}</div>`).join("") : ""}
+    ${p.cards.map(c => `<div class="card pol-id"><div class="lbl" style="margin-top:0">🪪 Dowód osobisty · postać ${c.slot}</div>
+      <div class="osp-row"><span>Imię i nazwisko</span><b>${esc(c.full_name)}</b></div><div class="osp-row"><span>Data urodzenia</span><b>${esc(c.birth)}</b></div>
+      <div class="osp-row"><span>Obywatelstwo</span><b>${esc(c.citizenship)}</b></div><div class="osp-row"><span>Rodzice</span><b>${esc(c.father)}, ${esc(c.mother)}</b></div></div>`).join("")}
+    <div class="pol-sum"><div><b>${p.points}</b><span>pkt karnych</span></div><div><b>${zl(p.unpaid)}</b><span>nieopłacone</span></div><div><b>${p.records.length}</b><span>wpisów</span></div></div>
+    <p class="hint">🪪 ${esc(p.license)}</p>
+    ${p.vehicles.length ? `<div class="lbl">🚗 Pojazdy</div>${p.vehicles.map(v => `<div class="hint">• ${esc(v.plate)} – ${esc(v.model)}</div>`).join("")}` : ""}
+    <div class="pc-btns" style="margin:12px 0">${PD.can_fine ? `<button class="btn" id="pFine">💰 Mandat</button>` : ""}
+      ${card ? (p.wanted.length ? `<button class="btn green" id="pUnw">✅ Zdejmij poszukiwanie</button>` : `<button class="btn red" id="pW">🚨 Poszukiwany</button>`) : ""}</div>
+    <div class="lbl">📂 Historia</div>${p.records.map(r => `<div class="row"><div class="grow"><div class="t1">${r.kind === "mandat" ? "💰 Mandat " + zl(r.amount) + (r.points ? ` · ${r.points} pkt` : "") : "⚖️ Wyrok " + esc(r.sentence || "")}</div>
+      <div class="t2">${esc(r.reason)} · ${new Date(r.created_at * 1000).toLocaleDateString("pl-PL")}${r.kind === "mandat" ? (r.paid ? " · opłacony" : " · <b style='color:#ff6b78'>nieopłacony</b>") : ""}</div></div></div>`).join("") || `<p class="hint">Czysta kartoteka.</p>`}`);
+  const again = () => { box.remove(); openPerson(uid); };
+  if ($("#pFine", box)) $("#pFine", box).onclick = () => polSheet("Mandat", `
+    <div class="lbl">Kwota (zł)</div><input class="in" id="fA" type="number" min="1" max="100000" value="200">
+    <div class="lbl">Punkty karne</div><input class="in" id="fP" type="number" min="0" max="24" value="0">
+    <div class="lbl">Za co</div><input class="in" id="fR" maxlength="300" placeholder="np. Przekroczenie prędkości o 30 km/h">
+    <button class="btn" id="fGo">💰 Wystaw mandat</button><p class="hint">Pieniądze zostaną pobrane od razu (gotówka, potem bank), a mandat trafi na kanał mandatów.</p>`, fb => {
+      $("#fGo", fb).onclick = async () => { try { await api("/api/policja/mandat", {body: {user_id: uid, amount: +$("#fA", fb).value, points: +$("#fP", fb).value, reason: $("#fR", fb).value}}); fb.remove(); sfx.ok(); again(); } catch (e) { fail(e); } };
+    });
+  if ($("#pW", box)) $("#pW", box).onclick = () => polSheet("Dodaj do poszukiwanych", `
+    ${p.cards.length > 1 ? `<div class="lbl">Postać</div><select class="in" id="wS">${p.cards.map(c => `<option value="${c.slot}">${esc(c.full_name)}</option>`).join("")}</select>` : ""}
+    <div class="lbl">Powód</div><input class="in" id="wR" maxlength="300" placeholder="np. Ucieczka przed kontrolą drogową"><button class="btn red" id="wGo">🚨 Oznacz jako poszukiwanego</button>`, wb => {
+      $("#wGo", wb).onclick = async () => { try { await api("/api/policja/poszukiwany", {body: {user_id: uid, slot: +($("#wS", wb) ? $("#wS", wb).value : p.cards[0].slot), reason: $("#wR", wb).value}}); wb.remove(); again(); } catch (e) { fail(e); } };
+    });
+  if ($("#pUnw", box)) $("#pUnw", box).onclick = async () => {
+    try { for (const w of p.wanted) await api("/api/policja/poszukiwany", {body: {user_id: uid, slot: w.slot, remove: true}}); again(); } catch (e) { fail(e); }
+  };
+}
+
+function polSheet(title, html, bind) {
+  const box = document.createElement("div"); box.className = "sheet-bg";
+  box.innerHTML = `<div class="sheet"><div class="sheet-h"><b>${esc(title)}</b><button class="ibtn" data-x>✕</button></div>${html}</div>`;
+  $("#screen").appendChild(box);
+  box.onclick = e => { if (e.target === box || e.target.closest("[data-x]")) box.remove(); };
+  if (bind) bind(box);
+  return box;
+}
+
+function polSos() {
+  polSheet("🆘 Wezwij wsparcie", `<p class="hint" style="margin-top:0">Wszyscy policjanci z telefonem dostaną alarm z Twoim patrolem i miejscem.</p>
+    <div class="lbl">Gdzie jesteś?</div><input class="in" id="sosP" maxlength="120" list="sosPl" placeholder="np. ul. Grodzka"><datalist id="sosPl">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>
+    <button class="btn red" id="sosGo" style="padding:16px;font-size:17px">🆘 POTRZEBNE WSPARCIE</button>`, box => {
+      $("#sosGo", box).onclick = async () => { try { await api("/api/policja/sos", {body: {place: $("#sosP", box).value}}); box.remove(); toast("Wsparcie wezwane", "Alarm poszedł do wszystkich policjantów.", "🆘", "#ff3b30"); } catch (e) { fail(e); } };
+    });
+}
+function showPolSos(e) {
+  let box = $("#polSosAl"); if (!box) { box = document.createElement("div"); box.id = "polSosAl"; $("#screen").appendChild(box); }
+  box.innerHTML = `<div class="sos-card"><div class="osp-flash">🆘 WSPARCIE! 🆘</div>
+    <h3>${esc(e.who)}</h3><p>${e.place ? "📍 " + esc(e.place) : "Miejsce nieznane – zadzwoń"}</p>
+    <div class="pc-btns"><button class="btn green" id="sosCall">📞 Zadzwoń</button><button class="btn sec" id="sosOk">OK, jadę</button></div></div>`;
+  box.className = "show";
+  let n = 0; const beep = () => { tone([880, 1320, 880, 1320], .15, "square"); if (++n > 4) clearInterval(t); }; beep(); const t = setInterval(beep, 900);
+  if (navigator.vibrate) navigator.vibrate([400, 100, 400, 100, 400, 100, 400]);
+  const close = () => { box.className = ""; clearInterval(t); };
+  $("#sosOk").onclick = close;
+  $("#sosCall").onclick = () => { close(); dial(e.number); };
+}
+function onPoliceEvent(e) {
+  if (e.kind === "sos") { if (e.from !== S.me.user_id) showPolSos(e); }
+  else if (e.kind === "call") { tone([1000, 800, 1000], .12, "square"); toast("Nowe zgłoszenie 112", `${e.call.place} – ${e.call.what}`, "🚨", "#2f5bff", () => { S.polTab = "dysp"; openApp("policja"); }); }
+  else if (e.kind === "assigned") { tone([700, 1050, 700, 1050], .14, "square"); toast(`Dyspozytor → ${e.callsign}`, `Jedźcie: ${e.call.place} – ${e.call.what}`, "📻", "#ffcc00", () => { S.polTab = "dysp"; openApp("policja"); }); }
+  else if (e.kind === "added" || e.kind === "wanted") toast("Policja", e.text, e.kind === "wanted" ? "🚨" : "🚓", "#2f5bff", () => openApp("policja"));
+  if (S.app === "policja" && !$(".sheet-bg")) polReload();
+}
+
 const APPS_FN = {
-  bank: appBank, telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
+  bank: appBank, telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
   aparat: appAparat, galeria: appGaleria, mapa: appMapa, "112": app112, ustawienia: appUstawienia,
   golab: () => window.KRKGames.golab(appShell("Gołąb Hop", {bg: "#000"})), golebie: () => window.KRKGames.golebie(appShell("Wściekłe Gołębie", {bg: "#000"})),
   snake: () => window.KRKGames.snake(appShell("Snake", {bg: "#000"})), saper: () => window.KRKGames.saper(appShell("Saper", {bg: "#11151c"})),
@@ -1131,6 +1397,8 @@ function connectWs() {
       if (e.message.user_id !== S.me.user_id) sfx.radio();
     } else if (e.type === "chat" || e.type === "chat_room" || e.type === "groupcall" || e.type === "groupcall_end") {
       onChatEvent(e);
+    } else if (e.type === "police") {
+      onPoliceEvent(e);
     } else if (e.type === "osp" || e.type === "osp_update") {
       onOspEvent(e);
     } else if (e.type === "rcb") {
@@ -1149,7 +1417,7 @@ async function refreshMe() {
   try {
     const d = await api("/api/me");
     Object.assign(S, {me: d.me, wallet: d.wallet, unread: d.unread, radio: d.radio, services: d.services, tracks: d.tracks, session: d.session,
-      chatUnread: d.chat_unread || 0, osp: !!d.osp, ospKinds: d.osp_kinds || [], ospPeople: d.osp_people || []});
+      chatUnread: d.chat_unread || 0, osp: !!d.osp, police: !!d.police, ospKinds: d.osp_kinds || [], ospPeople: d.osp_people || []});
     if (!S.app) renderHome();
     return d;
   } catch {}

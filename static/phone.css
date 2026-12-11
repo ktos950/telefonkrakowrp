@@ -330,3 +330,51 @@ select.in{appearance:auto}
 .gc-in b{display:block}.gc-in span{font-size:12.5px;color:var(--mute)}
 .gc-in button{width:44px;height:44px;border-radius:50%;font-size:18px;flex:none}.gc-no{background:var(--red)}.gc-yes{background:var(--green)}
 .gc-card a.btn{text-decoration:none;color:#fff}
+
+/* Policja */
+.pol-sos{background:#ff3b30 !important}
+.pol-tabs button{font-size:11.5px;padding:8px 2px}
+.pol-patrol{background:#141b2b;border:1px solid var(--line);border-left:4px solid var(--st);border-radius:16px;padding:12px 14px;margin-bottom:10px}
+.pol-patrol.mine{border-color:var(--st);box-shadow:0 0 18px color-mix(in srgb,var(--st) 25%,transparent)}
+.pp-h{display:flex;justify-content:space-between;align-items:center}.pp-h b{font-size:19px;letter-spacing:.04em}
+.pp-st{font-size:12px;font-weight:700;color:var(--st)}
+.pp-crew{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.pp-crew span{font-size:12.5px;padding:4px 9px;border-radius:20px;background:#ffffff12;opacity:.7}.pp-crew span.on{opacity:1;background:#ffffff1f}
+.pp-call{margin-top:8px;font-size:13px;color:#ffcc00;font-weight:600}
+.pp-status{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:10px}
+.pp-status button{padding:8px 2px;border-radius:10px;font-size:11.5px;font-weight:700;background:color-mix(in srgb,var(--c) 15%,transparent);border:1.5px solid transparent}
+.pp-status button.on{background:var(--c);color:#000}
+.pp-join{margin-top:10px;padding:9px}
+.pol-nopat{text-align:center}
+.pol-sum{display:flex;gap:6px;margin:10px 0}.pol-sum div{flex:1;text-align:center;background:#141b2b;border-radius:14px;padding:9px 4px}
+.pol-sum b{display:block;font-size:19px}.pol-sum span{font-size:11px;color:var(--mute)}
+.pol-call{background:#141b2b;border:1px solid var(--line);border-left:4px solid var(--c);border-radius:16px;padding:12px 14px;margin-bottom:10px}
+.pc-h{display:flex;gap:8px;align-items:center}.pc-h .hint{margin-left:auto}
+.pc-st{font-size:11px;font-weight:800;color:var(--c);letter-spacing:.05em}
+.pc-pri{font-size:10.5px;font-weight:800;background:#ff3b30;padding:2px 7px;border-radius:6px}
+.pc-place{font-weight:700;margin:6px 0 2px}.pc-what{font-size:14px;margin-bottom:4px;white-space:pre-wrap}
+.pc-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.pc-btns .btn{flex:1;padding:10px;font-size:13.5px;width:auto}
+.pc-sel{margin:0;flex:1 1 100%;padding:9px}
+.pol-log{background:#0a0f19;border-radius:14px;padding:8px 10px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px;max-height:240px;overflow:auto}
+.pol-log div{padding:3px 0;border-bottom:1px solid #ffffff0d}.pol-log i{font-style:normal;color:#6b7690;margin-right:6px}
+.pol-log .lg-sos{color:#ff6b78;font-weight:700}.pol-log .lg-call{color:#ffd166}.pol-log .lg-done{color:#7ee2a0}.pol-log .lg-wanted{color:#ff9f0a}
+.pol-pick{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+.pol-pick label{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--card);cursor:pointer}
+.pol-pick input{width:18px;height:18px;accent-color:var(--blue)}.pol-pick i{color:var(--mute);font-size:12px}
+.pol-rep{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:#141b2b;border-radius:16px;padding:10px;margin-bottom:8px}
+.pol-rep img,.pr-ic{width:58px;height:58px;border-radius:12px;object-fit:cover;flex:none;display:grid;place-items:center;font-size:24px;background:#1f2840}
+.pr-k{font-size:11px;font-weight:800;color:#7fb2ff;text-transform:uppercase;letter-spacing:.04em}
+.pr-body{white-space:pre-wrap;line-height:1.5;margin:12px 0;font-size:14.5px}
+.pr-img{width:100%;border-radius:14px;margin-bottom:8px}
+.rp-photos{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}
+.rp-photos>div,.rp-photos>button{aspect-ratio:1;border-radius:12px;background:var(--card) center/cover;position:relative}
+.rp-photos>button{display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:20px;border:1.5px dashed #ffffff40}.rp-photos>button span{font-size:11px}
+.rp-photos [data-rm]{position:absolute;top:3px;right:3px;width:22px;height:22px;border-radius:50%;background:#000a;font-size:11px}
+.pol-search{display:flex;gap:8px;margin-bottom:8px}.pol-search .in{margin:0}.pol-search .btn{width:auto;padding:0 16px}
+.pol-w{font-size:10px;font-weight:800;background:#ff3b30;padding:2px 6px;border-radius:6px;margin-left:4px}
+.pol-wcard{border:1.5px solid #ff3b30;background:#3b1210}
+.pol-id{background:linear-gradient(135deg,#1c2a4a,#141b2b)}
+#polSosAl{position:absolute;inset:0;z-index:98;display:none;align-items:center;padding:20px;background:rgba(0,10,40,.8);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#polSosAl.show{display:flex;animation:fade .2s}
+.sos-card{width:100%;background:#1b1f28;border:2px solid #ff3b30;border-radius:24px;padding:20px;text-align:center}
+.sos-card h3{margin:12px 0 4px;font-size:20px}
+.pol-tabs{gap:3px}.pol-tabs button{white-space:nowrap;font-size:11px;padding:8px 0}
