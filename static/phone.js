@@ -892,13 +892,17 @@ async function openRoom(id) {
       <textarea class="in" id="rmIn" rows="1" placeholder="Napisz wiadomość…" maxlength="1000"></textarea><button class="send" id="rmSend"></button></div>`,
   });
   $("#app").classList.add("kc-app");
+  body.insertAdjacentHTML("beforebegin", `<div class="kc-callbar" id="rmCallBar" hidden></div>`);
   body.innerHTML = `<div class="kc-thread" id="rmThread"><div class="empty"><div class="spin"></div></div></div>`;
   const updateSend = () => { const has = $("#rmIn").value.trim(); $("#rmSend").textContent = has ? "➤" : room.emoji; $("#rmSend").classList.toggle("quick", !has); };
   const paint = () => {
     const c = CHAT_THEMES[room.theme] || CHAT_THEMES.krakow;
     $("#app").style.setProperty("--c1", c[1]); $("#app").style.setProperty("--c2", c[2]);
     $("#rmHead").innerHTML = `${roomAvatar(room, 34)}<span><b>${esc(room.title)}</b><small>${room.group ? room.members.length + " osób" : "@" + esc(room.others[0] ? room.others[0].nick : "")}</small></span>`;
-    $("#rmCall").style.display = room.group ? "none" : "";
+    $("#rmCall").classList.toggle("live", !!room.call);
+    const bn = $("#rmCallBar");
+    if (room.call) { bn.hidden = false; bn.innerHTML = `<span>📞 Trwa rozmowa grupowa<small>rozpoczął(a) ${esc(room.call.by)}</small></span><button class="btn green" id="rmJoin">Dołącz</button>`; $("#rmJoin").onclick = () => joinGroupCall(room.id); }
+    else bn.hidden = true;
     updateSend();
   };
   const draw = () => {
@@ -928,7 +932,14 @@ async function openRoom(id) {
     inp.selectionStart = inp.selectionEnd = p + e.target.textContent.length; updateSend();
   };
   $("#emoBtn").onclick = () => { const p = $("#emoPanel"); p.hidden = !p.hidden; $("#emoBtn").classList.toggle("on", !p.hidden); body.scrollTop = 1e9; };
-  $("#rmCall").onclick = () => room.others[0] && dial(room.others[0].number);
+  $("#rmCall").onclick = async () => {
+    if (!room.group) return room.others[0] && dial(room.others[0].number);
+    if (room.call) return joinGroupCall(room.id);
+    try {
+      const d = await api(`/api/chat/${id}/call`, {body: {}});
+      room.call = d.call; paint(); groupCallInfo(d.call);
+    } catch (e) { fail(e); }
+  };
   $("#rmAdd").onclick = () => pickUser(room.group ? "Dodaj do grupy" : "Utwórz grupę – dodaj osobę", async u => {
     try {
       const d = await api(`/api/chat/${id}/add`, {body: {user_id: u.user_id}});
@@ -964,7 +975,39 @@ function roomStyle(room, done) {
   }
 }
 
+function groupCallInfo(call) {
+  let box = $("#gcBox"); if (!box) { box = document.createElement("div"); box.id = "gcBox"; $("#screen").appendChild(box); }
+  box.innerHTML = `<div class="gc-card"><div class="gc-ic">🎧</div><b>Jesteś w rozmowie grupowej</b>
+    <p class="hint">Wejdź na kanał głosowy na Discordzie. Jeśli siedzisz już na jakimś kanale głosowym, bot przeniesie Cię sam.</p>
+    <a class="btn" href="${esc(call.join_url)}" target="_blank" rel="noopener">🎧 Otwórz kanał rozmowy</a><button class="btn sec" id="gcOk" style="margin-top:8px">Zamknij</button></div>`;
+  box.className = "show";
+  $("#gcOk").onclick = () => box.className = "";
+}
+async function joinGroupCall(roomId) {
+  clearInterval(ringLoop); ringLoop = null;
+  const inc = $("#gcIn"); if (inc) inc.remove();
+  try { const d = await api(`/api/chat/${roomId}/call/join`, {body: {}}); if (d.call) groupCallInfo(d.call); } catch (e) { fail(e); }
+}
+function incomingGroupCall(e) {
+  const old = $("#gcIn"); if (old) old.remove();
+  const box = document.createElement("div"); box.id = "gcIn"; box.className = "gc-in";
+  box.innerHTML = `<div class="gc-ic">👥</div><div class="grow"><b>${esc(e.title)}</b><span>${esc(e.call.by)} dzwoni do grupy…</span></div>
+    <button class="gc-no" id="gcNo">✕</button><button class="gc-yes" id="gcYes">📞</button>`;
+  $("#screen").appendChild(box);
+  clearInterval(ringLoop); sfx.ring(); ringLoop = setInterval(sfx.ring, 2200);
+  const stop = () => { clearInterval(ringLoop); ringLoop = null; box.remove(); };
+  setTimeout(() => { if (box.isConnected) stop(); }, 30000);
+  $("#gcNo").onclick = stop;
+  $("#gcYes").onclick = () => { stop(); joinGroupCall(e.room); };
+}
+
 function onChatEvent(e) {
+  if (e.type === "groupcall") { incomingGroupCall(e); if (S.room && S.room.id === e.room) api("/api/chat/" + e.room).then(d => S.room && S.room.setRoom(d.room)).catch(() => {}); return; }
+  if (e.type === "groupcall_end") {
+    const inc = $("#gcIn"); if (inc) { inc.remove(); clearInterval(ringLoop); ringLoop = null; }
+    if (S.room && S.room.id === e.room) api("/api/chat/" + e.room).then(d => S.room && S.room.setRoom(d.room)).catch(() => {});
+    return;
+  }
   if (e.type === "chat_room") {
     if (S.room && S.room.id === e.room.id) S.room.setRoom(e.room);
     else if (S.app === "krakchat") appKrakchat();
@@ -1086,7 +1129,7 @@ function connectWs() {
       } else toast("📻 " + ((S.radio.find(c => c.id === e.message.channel) || {}).name || "Radio"), `${e.message.nick}: ${e.message.body}`, "📻", "#1d3a22",
         () => openRadio(S.radio.find(c => c.id === e.message.channel)));
       if (e.message.user_id !== S.me.user_id) sfx.radio();
-    } else if (e.type === "chat" || e.type === "chat_room") {
+    } else if (e.type === "chat" || e.type === "chat_room" || e.type === "groupcall" || e.type === "groupcall_end") {
       onChatEvent(e);
     } else if (e.type === "osp" || e.type === "osp_update") {
       onOspEvent(e);
