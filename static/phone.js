@@ -107,6 +107,7 @@ const APPS = [
   {id: "eremiza", name: "e-Remiza", icon: "🚒", bg: "linear-gradient(160deg,#ff5f3c,#a3120a)", osp: true},
   {id: "krakgram", name: "Krakgram", icon: "📸", bg: "linear-gradient(45deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5)"},
   {id: "bank", name: "Bank", icon: "🏦", bg: "linear-gradient(160deg,#1b5fd1,#0b2d6e)"},
+  {id: "krakbet", name: "KrakBet", icon: "⚽", bg: "linear-gradient(160deg,#1ed760,#0a5c2c)"},
   {id: "pogoda", name: "Pogoda", icon: "🌤️", bg: "linear-gradient(160deg,#4fb3ff,#1c5fd6)"},
   {id: "radio", name: "Radio", icon: "📻", bg: "linear-gradient(160deg,#3a4a3a,#111a11)"},
   {id: "aparat", name: "Aparat", icon: "📷", bg: "linear-gradient(160deg,#606a7a,#252a33)"},
@@ -1763,8 +1764,95 @@ function prankCall(e) {
   };
 }
 try { speechSynthesis.getVoices(); } catch {}
+/* ---------- KrakBet: bukmacherka (te same mecze co !mecze na Discordzie) ---------- */
+let betTab = "mecze";
+const PICK_NAME = {"1": "1", X: "X", "2": "2"};
+const odd2 = o => (o / 100).toFixed(2);
+async function appKrakbet(tab) {
+  if (tab) betTab = tab;
+  const body = appShell("KrakBet", {cls: "kb", titleHtml: `<span class="kb-logo">⚽ Krak<b>Bet</b></span>`, action: `<div class="kb-cash" id="kbCash">…</div>`});
+  body.innerHTML = `<div class="tabs kb-tabs">${[["mecze", "⚽ Mecze"], ["kupony", "🎟️ Kupony"], ["ranking", "🏆 Ranking"]].map(([k, n]) =>
+    `<button class="${betTab === k ? "on" : ""}" data-kt="${k}">${n}</button>`).join("")}</div><div id="kbBody"><div class="empty"><div class="spin"></div></div></div>`;
+  $$("[data-kt]", body).forEach(b => b.onclick = () => appKrakbet(b.dataset.kt));
+  const app = "krakbet";
+  let d;
+  try { d = await api("/api/zaklady"); } catch (e) { $("#kbBody").innerHTML = `<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`; return; }
+  if (S.app !== app) return;
+  S.bet = d;
+  $("#kbCash").textContent = "💵 " + zl(d.cash);
+  const box = $("#kbBody");
+  if (betTab === "mecze") {
+    const open = d.matches.filter(m => m.status === "open"), live = d.matches.filter(m => m.status !== "open");
+    box.innerHTML = (open.length ? `<div class="lbl">Do obstawienia</div>` + open.map(kbMatch).join("") : "")
+      + (live.length ? `<div class="lbl">Trwają / zamknięte</div>` + live.map(kbMatch).join("") : "")
+      + (d.done.length ? `<div class="lbl">Ostatnie wyniki</div><div class="card kb-res">${d.done.map(m => `<div><span>${esc(m.team_a)}</span><b>${m.score_a ?? "-"} : ${m.score_b ?? "-"}</b><span>${esc(m.team_b)}</span></div>`).join("")}</div>` : "")
+      || `<div class="empty"><b>⚽</b>Na razie nie ma meczów.<br>Bukmacher doda je na Discordzie (!dodajmecz) albo włączy automatyczne mecze.</div>`;
+    $$("[data-pick]", box).forEach(b => b.onclick = () => kbSlip(d.matches.find(m => m.id === +b.dataset.mid), b.dataset.pick));
+  } else if (betTab === "kupony") {
+    const st = d.stats;
+    box.innerHTML = `<div class="kb-stats"><div><b>${st.won}</b><span>trafione</span></div><div><b>${st.lost}</b><span>nietrafione</span></div>
+      <div><b class="${st.profit >= 0 ? "kb-up" : "kb-down"}">${st.profit >= 0 ? "+" : ""}${zl(st.profit)}</b><span>bilans</span></div></div>`
+      + (d.bets.map(b => {
+        const tail = b.status === "won" ? `<b class="kb-up">+${zl(b.payout)}</b>` : b.status === "lost" ? `<b class="kb-down">−${zl(b.amount)}</b>`
+          : b.status === "refunded" ? `<b>zwrot</b>` : `<b>do wygrania ${zl(Math.floor(b.amount * b.odd / 100))}</b>`;
+        return `<div class="card kb-bet ${b.status}"><div class="kb-bh"><span>${{pending: "⏳ W grze", won: "✅ Wygrany", lost: "❌ Przegrany", refunded: "↩️ Zwrot"}[b.status]}</span><i>${b.code}</i></div>
+          <div class="kb-bt">${esc(b.team_a)} – ${esc(b.team_b)}${b.score_a !== null ? ` <b>${b.score_a}:${b.score_b}</b>` : ""}</div>
+          <div class="kb-bd">Typ <b>${b.pick}</b> (${esc(b.pick_label)}) · kurs <b>${odd2(b.odd)}</b> · stawka <b>${zl(b.amount)}</b></div><div class="kb-bw">${tail}</div></div>`;
+      }).join("") || `<div class="empty"><b>🎟️</b>Nie masz jeszcze kuponów.<br>Wejdź w „Mecze” i kliknij kurs.</div>`);
+  } else {
+    box.innerHTML = d.top.length ? `<div class="card">${d.top.map((r, i) => `<div class="kb-top ${r.me ? "me" : ""}"><span class="kb-pl">${["🥇", "🥈", "🥉"][i] || "#" + (i + 1)}</span>
+      <div class="grow"><b>${esc(r.name)}</b><small>trafione ${r.won}/${r.total}</small></div><b class="${r.profit >= 0 ? "kb-up" : "kb-down"}">${r.profit >= 0 ? "+" : ""}${zl(r.profit)}</b></div>`).join("")}</div>`
+      : `<div class="empty"><b>🏆</b>Nikt jeszcze nie rozliczył kuponu.</div>`;
+  }
+}
+function kbMatch(m) {
+  const pct = p => m.pool_total ? Math.round(m.pool[p] / m.pool_total * 100) : 0;
+  const head = m.status === "open" ? `🕒 ${esc(m.when)}` : m.live ? `<span class="kb-live">● NA ŻYWO${m.minute ? " " + m.minute + "'" : ""}</span>` : "🔒 Zakłady zamknięte";
+  const btn = (p, label) => {
+    const odd = m["odd_" + (p === "X" ? "x" : p)];
+    if (!odd) return "";
+    const mine = m.mine && m.mine.pick === p;
+    return `<button class="kb-odd ${mine ? "mine" : ""}" ${m.status === "open" && !m.mine ? `data-pick="${p}" data-mid="${m.id}"` : "disabled"}>
+      <small>${label}</small><b>${odd2(odd)}</b>${m.pool_total ? `<i>${pct(p)}%</i>` : ""}</button>`;
+  };
+  return `<div class="card kb-m"><div class="kb-mh"><span>${esc(m.league || "Mecz")} · #${m.id}</span><span>${head}</span></div>
+    <div class="kb-teams"><b>${esc(m.team_a)}</b><span>vs</span><b>${esc(m.team_b)}</b></div>
+    <div class="kb-odds">${btn("1", "1")}${btn("X", "X")}${btn("2", "2")}</div>
+    <div class="kb-mf">${m.mine ? `🎟️ Twój kupon: <b>${m.mine.pick}</b> · ${zl(m.mine.amount)} → ${zl(Math.floor(m.mine.amount * m.mine.odd / 100))}` : `${m.count} kuponów · pula ${zl(m.pool_total)}`}</div></div>`;
+}
+function kbSlip(m, pick) {
+  const d = S.bet, odd = m["odd_" + (pick === "X" ? "x" : pick)];
+  const label = {"1": m.team_a, X: "Remis", "2": m.team_b}[pick];
+  const quick = [50, 100, 500, 1000].filter(v => v <= d.max_bet);
+  polSheet("🎟️ Kupon", `<div class="kb-slip"><div class="kb-st">${esc(m.team_a)} – ${esc(m.team_b)}</div>
+      <div class="kb-sp">Typ <b>${pick}</b> · ${esc(label)}<span>kurs <b>${odd2(odd)}</b></span></div></div>
+    <div class="lbl">Stawka (gotówka: ${zl(d.cash)})</div>
+    <input class="in" id="kbAmt" type="number" inputmode="numeric" min="${d.min_bet}" max="${d.max_bet}" placeholder="od ${d.min_bet} do ${d.max_bet}">
+    <div class="kb-q">${quick.map(v => `<button data-q="${v}">${v} zł</button>`).join("")}<button data-q="all">Wszystko</button></div>
+    <div class="kb-win">Możliwa wygrana: <b id="kbWin">0 zł</b></div>
+    <div class="err" id="kbErr"></div><button class="btn kb-go" id="kbGo">Postaw zakład</button>
+    <p class="hint">Stawka idzie z gotówki. Kupon zobaczysz też na kanale zakładów na Discordzie.</p>`, box => {
+      const inp = $("#kbAmt", box);
+      const upd = () => { $("#kbWin", box).textContent = zl(Math.floor((+inp.value || 0) * odd / 100)); };
+      inp.oninput = upd;
+      $$("[data-q]", box).forEach(b => b.onclick = () => { inp.value = b.dataset.q === "all" ? Math.min(d.cash, d.max_bet) : b.dataset.q; upd(); });
+      $("#kbGo", box).onclick = async () => {
+        const amount = Math.floor(+inp.value || 0);
+        if (amount < d.min_bet || amount > d.max_bet) return $("#kbErr", box).textContent = `Stawka od ${zl(d.min_bet)} do ${zl(d.max_bet)}.`;
+        $("#kbGo", box).disabled = true;
+        try {
+          const r = await api("/api/zaklady/obstaw", {body: {match: m.id, pick, amount}});
+          box.remove(); sfx.ok && sfx.ok();
+          toast("KrakBet", `Kupon ${r.bet.code} zawarty. Możliwa wygrana ${zl(r.bet.win)}.`, "⚽", "#1ed760");
+          refreshMe(); appKrakbet("mecze");
+        } catch (e) { $("#kbErr", box).textContent = e.message; $("#kbGo", box).disabled = false; }
+      };
+      setTimeout(() => inp.focus(), 250);
+    });
+}
+
 const APPS_FN = {
-  bank: appBank, telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
+  bank: appBank, krakbet: () => appKrakbet(), telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
   aparat: appAparat, galeria: appGaleria, mapa: appMapa, "112": app112, ustawienia: appUstawienia,
   golab: () => window.KRKGames.golab(appShell("Gołąb Hop", {bg: "#000"})), golebie: () => window.KRKGames.golebie(appShell("Wściekłe Gołębie", {bg: "#000"})),
   snake: () => window.KRKGames.snake(appShell("Snake", {bg: "#000"})), saper: () => window.KRKGames.saper(appShell("Saper", {bg: "#11151c"})),
@@ -1801,6 +1889,12 @@ function connectWs() {
       if (e.message.user_id !== S.me.user_id) sfx.radio();
     } else if (e.type === "chat" || e.type === "chat_room" || e.type === "groupcall" || e.type === "groupcall_end") {
       onChatEvent(e);
+    } else if (e.type === "bet") {
+      const b = e.bet, title = b.status === "won" ? "✅ Kupon wygrany!" : b.status === "lost" ? "❌ Kupon przegrany" : "↩️ Zwrot stawki";
+      const txt = `${b.team_a} ${b.score_a ?? ""}:${b.score_b ?? ""} ${b.team_b} · ` + (b.status === "won" ? `+${zl(b.payout)}` : b.status === "lost" ? `−${zl(b.amount)}` : `${zl(b.payout)} wraca`);
+      if (b.status === "won") tone([784, 988, 1318], .12);
+      toast(title, txt, "⚽", b.status === "won" ? "#1ed760" : "#6b7280", () => { openApp("krakbet"); appKrakbet("kupony"); });
+      if (S.app === "krakbet") appKrakbet();
     } else if (e.type === "voicemail") {
       S.vmUnread = (S.vmUnread || 0) + 1; if (!S.app) renderHome();
       const v = e.voicemail;
