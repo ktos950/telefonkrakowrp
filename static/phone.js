@@ -107,6 +107,7 @@ const APPS = [
   {id: "eremiza", name: "e-Remiza", icon: "🚒", bg: "linear-gradient(160deg,#ff5f3c,#a3120a)", osp: true},
   {id: "krakgram", name: "Krakgram", icon: "📸", bg: "linear-gradient(45deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5)"},
   {id: "bank", name: "Bank", icon: "🏦", bg: "linear-gradient(160deg,#1b5fd1,#0b2d6e)"},
+  {id: "mobywatel", name: "mObywatel", icon: "🦅", bg: "linear-gradient(160deg,#ffffff 0 50%,#dc143c 50%)"},
   {id: "muzyka", name: "Muzyka", icon: "🎵", bg: "linear-gradient(160deg,#ff2d55,#8a1fd1)"},
   {id: "urban", name: "Urban RP", icon: "🚕", bg: "linear-gradient(160deg,#2b2b2b,#000)"},
   {id: "krakbet", name: "KrakBet", icon: "⚽", bg: "linear-gradient(160deg,#1ed760,#0a5c2c)"},
@@ -2104,8 +2105,99 @@ function musDraw() {
   });
 }
 
+/* ---------- mObywatel + przełączanie postaci ---------- */
+let mobTimer = null;
+async function appMobywatel() {
+  const body = appShell("mObywatel", {cls: "mob", titleHtml: `<span class="mob-logo"><b>m</b>Obywatel</span>`});
+  body.innerHTML = `<div class="empty"><div class="spin"></div></div>`;
+  let d;
+  try { d = await api("/api/mobywatel"); } catch (e) { body.innerHTML = `<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`; return; }
+  if (S.app !== "mobywatel") return;
+  clearInterval(mobTimer);
+  S.cleanup = () => clearInterval(mobTimer);
+  const chars = d.characters || [];
+  const switcher = `<div class="lbl">Twoje postacie</div><div class="mob-chars">${chars.map(c => `<button class="mob-ch ${c.active ? "on" : ""}" data-slot="${c.slot}">
+      <div class="av">${esc(initials(c.name))}</div><div class="grow"><b>${esc(c.name)}</b><small>${c.active ? "● aktywna · " + fmt(c.number) : c.number ? fmt(c.number) : "nowy numer przy pierwszym wejściu"}</small></div>${c.active ? "✓" : "⇄"}</button>`).join("")}
+      ${chars.length < 3 ? `<p class="hint">Nową postać (do 3) wyrabiasz na Discordzie: panel dowodów osobistych.</p>` : ""}</div>`;
+  if (!d.card) {
+    body.innerHTML = `<div class="empty"><b>🪪</b>Nie masz jeszcze dowodu osobistego.<br>Wyrób go na Discordzie w panelu dowodów – pojawi się tutaj.</div>`;
+    return;
+  }
+  const c = d.card, lic = d.license;
+  const born = esc(c.birth);
+  const ptsPct = Math.min(100, Math.round(d.points / d.points_limit * 100));
+  const finesSum = d.fines.reduce((a, f) => a + f.due, 0);
+  body.innerHTML = `
+    <div class="mob-id">
+      <div class="mob-flag"></div>
+      <div class="mob-idh"><span>RZECZPOSPOLITA KRAKOWSKA RP</span><b>DOWÓD OSOBISTY</b></div>
+      <div class="mob-idb">
+        <div class="mob-photo">${d.photo ? `<img src="${esc(d.photo)}" alt="">` : esc(initials(c.full_name))}<i class="mob-holo"></i></div>
+        <div class="mob-f"><small>Imię i nazwisko</small><b>${esc(c.full_name)}</b>
+          <small>Data urodzenia</small><b>${born}</b>
+          <small>Obywatelstwo</small><b>${esc(c.citizenship)}</b></div>
+      </div>
+      <div class="mob-row2"><div><small>Imię ojca</small><b>${esc(c.father)}</b></div><div><small>Imię matki</small><b>${esc(c.mother)}</b></div></div>
+      <div class="mob-row2"><div><small>Numer dokumentu</small><b class="mono">${esc(c.number)}</b></div><div><small>Postać</small><b>#${c.slot}</b></div></div>
+      <div class="mob-live"><span class="mob-dot"></span><span id="mobClock">--:--:--</span><span class="grow"></span><span>Kod: <b class="mono" id="mobCode">${d.code}</b></span><i id="mobBar" style="--t:${d.code_ttl}"></i></div>
+    </div>
+    <p class="hint mob-hint">Pokaż ten ekran policji. Zegar i kod zmieniają się na żywo, więc zrzutu ekranu nie da się podrobić.</p>
+
+    <div class="card mob-doc"><div class="mob-dh"><span>🚗</span><b>Prawo jazdy</b>${lic ? (lic.status === "suspended" ? `<i class="mob-bad">ZATRZYMANE</i>` : `<i class="mob-ok">WAŻNE</i>`) : `<i class="mob-no">BRAK</i>`}</div>
+      ${lic ? `<div class="mob-cats">${["A", "B", "C", "D", "T"].map(k => `<span class="${lic.categories.includes(k) ? "on" : ""}">${k}</span>`).join("")}${lic.categories.filter(k => !["A", "B", "C", "D", "T"].includes(k)).map(k => `<span class="on">${esc(k)}</span>`).join("")}</div>
+        <div class="mob-kv"><small>Nr prawa jazdy</small><b class="mono">${esc(lic.number)}</b></div>
+        ${lic.status === "suspended" ? `<div class="mob-kv"><small>Zatrzymane do</small><b>${lic.suspended_until ? new Date(lic.suspended_until * 1000).toLocaleDateString("pl-PL") : "odwołania"}</b></div>` : ""}`
+      : `<p class="hint" style="margin:6px 0 0">Ta postać nie ma prawa jazdy. Egzamin zdasz w Wydziale Komunikacji na Discordzie.</p>`}
+      <div class="mob-kv"><small>Punkty karne</small><b>${d.points} / ${d.points_limit}</b></div>
+      <div class="mob-pts"><i style="width:${ptsPct}%;background:${ptsPct >= 75 ? "#e5484d" : ptsPct >= 40 ? "#f5a524" : "#30a46c"}"></i></div></div>
+
+    <div class="card mob-doc"><div class="mob-dh"><span>🚙</span><b>Pojazdy</b><i>${d.vehicles.length}</i></div>
+      ${d.vehicles.map(v => `<div class="mob-car"><span>${esc(v.model)}</span><b class="mob-plate">${esc(v.plate)}</b></div>`).join("") || `<p class="hint" style="margin:6px 0 0">Brak pojazdów zarejestrowanych na tę postać.</p>`}</div>
+
+    <div class="card mob-doc"><div class="mob-dh"><span>🧾</span><b>Mandaty</b>${d.fines.length ? `<i class="mob-bad">${zl(finesSum)}</i>` : `<i class="mob-ok">BRAK</i>`}</div>
+      ${d.fines.map(f => `<div class="mob-car"><span>${esc(f.reason)}</span><b>${zl(f.due)}</b></div>`).join("") || `<p class="hint" style="margin:6px 0 0">Nie masz nieopłaconych mandatów. 👍</p>`}</div>
+
+    ${switcher}`;
+  const tick = () => {
+    const el = $("#mobClock"); if (!el) return clearInterval(mobTimer);
+    el.textContent = new Date().toLocaleTimeString("pl-PL");
+  };
+  tick(); mobTimer = setInterval(tick, 1000);
+  setTimeout(() => { if (S.app === "mobywatel") appMobywatel(); }, d.code_ttl * 1000 + 300);  // nowy kod co minutę
+  $$("[data-slot]", body).forEach(b => b.onclick = () => {
+    const ch = chars.find(x => x.slot === +b.dataset.slot);
+    if (!ch || ch.active) return;
+    switchCharacter(ch);
+  });
+}
+function switchCharacter(ch) {
+  polSheet("Zmień postać", `<div class="mob-sw"><div class="av big">${esc(initials(ch.name))}</div><b>${esc(ch.name)}</b>
+      <p class="hint">Telefon przełączy się na tę postać: ${ch.number ? `numer <b>${fmt(ch.number)}</b>` : "dostanie własny, nowy numer"}, jej SMS-y, historia połączeń i dokumenty w mObywatelu.<br>Pieniądze i aplikacje zostają wspólne.</p></div>
+    <div class="err" id="swErr"></div><button class="btn mob-go" id="swGo">⇄ Przełącz na ${esc(ch.name.split(" ")[0])}</button>`, box => {
+      $("#swGo", box).onclick = async () => {
+        $("#swGo", box).disabled = true;
+        try {
+          S.switchAt = Date.now();
+          const r = await api("/api/postac", {body: {slot: ch.slot}});
+          box.remove();
+          await afterSwitch(r.profile);
+        } catch (e) { $("#swErr", box).textContent = e.message; $("#swGo", box).disabled = false; }
+      };
+    });
+}
+async function afterSwitch(profile) {
+  const fx = document.createElement("div"); fx.className = "sw-fx";
+  fx.innerHTML = `<div class="av big">${esc(initials(profile.rp_name || profile.name))}</div><b>${esc(profile.rp_name || profile.name)}</b><small>${fmt(profile.number)}</small>`;
+  $("#screen").appendChild(fx); setTimeout(() => fx.remove(), 1600);
+  tone([523, 659, 784], .09);
+  S.unread = 0; S.room = null;
+  await refreshMe();
+  if (S.app === "mobywatel") appMobywatel(); else if (S.app) goHome();
+  toast("Zmiana postaci", `Jesteś teraz ${profile.rp_name || profile.name} · ${fmt(profile.number)}`, "🦅", "#dc143c");
+}
+
 const APPS_FN = {
-  bank: appBank, muzyka: appMuzyka, urban: () => appUrban(), krakbet: () => appKrakbet(), telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
+  bank: appBank, mobywatel: appMobywatel, muzyka: appMuzyka, urban: () => appUrban(), krakbet: () => appKrakbet(), telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
   aparat: appAparat, galeria: appGaleria, mapa: appMapa, "112": app112, ustawienia: appUstawienia,
   golab: () => window.KRKGames.golab(appShell("Gołąb Hop", {bg: "#000"})), golebie: () => window.KRKGames.golebie(appShell("Wściekłe Gołębie", {bg: "#000"})),
   snake: () => window.KRKGames.snake(appShell("Snake", {bg: "#000"})), saper: () => window.KRKGames.saper(appShell("Saper", {bg: "#11151c"})),
@@ -2142,6 +2234,8 @@ function connectWs() {
       if (e.message.user_id !== S.me.user_id) sfx.radio();
     } else if (e.type === "chat" || e.type === "chat_room" || e.type === "groupcall" || e.type === "groupcall_end") {
       onChatEvent(e);
+    } else if (e.type === "switch") {
+      if (Date.now() - (S.switchAt || 0) > 8000 && (!S.me || S.me.number !== e.number)) { refreshMe(); toast("Zmiana postaci", `Telefon przełączony na ${e.name} · ${fmt(e.number)}`, "🦅", "#dc143c"); }
     } else if (e.type === "taxi") {
       onTaxiEvent(e);
     } else if (e.type === "bet") {
