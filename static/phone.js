@@ -130,7 +130,8 @@ function iconHtml(a) {
 function renderHome() {
   const d = new Date();
   const name = S.me.rp_name || S.me.name;
-  $("#home").innerHTML = `
+  const home = $("#home");
+  const widget = `
     <div class="widget">
       <div class="wg"><div class="t" id="wgTime">${d.toLocaleTimeString("pl-PL", {hour: "2-digit", minute: "2-digit"})}</div>
         <div class="d cap">${d.toLocaleDateString("pl-PL", {weekday: "long", day: "numeric", month: "long"})}</div>
@@ -138,11 +139,48 @@ function renderHome() {
         <div class="d" style="margin-top:2px">${S.session ? "🟢 sesja trwa" : "🔴 brak sesji"}</div></div>
       <div class="wg" data-app="bank" style="cursor:pointer"><div class="k">Konto</div><div class="v">${zl(S.wallet.bank)}</div>
         <div class="s">Gotówka ${zl(S.wallet.cash)}</div><div class="s" style="margin-top:8px">${esc(name)}</div><div class="s">${fmt(S.me.number)}</div></div>
-    </div>
-    <div class="grid">${APPS.filter(a => !DOCK.includes(a.id) && (!a.osp || S.osp) && (!a.police || S.police)).map(iconHtml).join("")}</div>
+    </div>`;
+  const apps = APPS.filter(a => !DOCK.includes(a.id) && (!a.osp || S.osp) && (!a.police || S.police));
+  // 1) szkielet, żeby zmierzyć, ile miejsca jest naprawdę na tym ekranie
+  home.innerHTML = `<div class="pages" id="pages"><div class="page">${widget}<div class="grid"></div></div></div>
+    <div class="dots" id="dots"><i class="on"></i></div>
     <div class="dock">${DOCK.map(id => iconHtml(APPS.find(a => a.id === id))).join("")}</div>`;
-  $$("[data-app]", $("#home")).forEach(b => b.onclick = () => openApp(b.dataset.app));
+  const pg = $("#pages"), PW = pg.clientWidth || 360, PH = pg.clientHeight || 500;
+  const ic = Math.max(46, Math.min(62, Math.floor((PW - 28) / 4 - 24)));
+  home.style.setProperty("--ic", ic + "px");
+  const rowH = ic + 6 + 16 + 16, cols = 4;
+  const widgetH = $(".widget", pg).offsetHeight + 24;
+  const rowsFirst = Math.max(1, Math.floor((PH - widgetH + 16) / rowH)), rows = Math.max(1, Math.floor((PH + 6) / rowH));
+  const pages = [apps.slice(0, rowsFirst * cols)];
+  for (let i = rowsFirst * cols; i < apps.length; i += rows * cols) pages.push(apps.slice(i, i + rows * cols));
+  // 2) prawdziwe strony
+  pg.innerHTML = pages.map((list, i) => `<div class="page">${i === 0 ? widget : ""}<div class="grid">${list.map(iconHtml).join("")}</div></div>`).join("");
+  $("#dots").innerHTML = pages.length > 1 ? pages.map((_, i) => `<i data-pg="${i}"></i>`).join("") : "";
+  S.homePage = Math.min(S.homePage || 0, pages.length - 1);
+  const dots = () => $$("#dots i").forEach((el, i) => el.classList.toggle("on", i === S.homePage));
+  const go = (i, smooth) => { S.homePage = Math.max(0, Math.min(pages.length - 1, i)); pg.scrollTo({left: S.homePage * pg.clientWidth, behavior: smooth ? "smooth" : "instant"}); dots(); };
+  go(S.homePage, false);
+  pg.onscroll = () => { const i = Math.round(pg.scrollLeft / Math.max(1, pg.clientWidth)); if (i !== S.homePage) { S.homePage = i; dots(); } };
+  $$("#dots i").forEach(el => el.onclick = () => go(+el.dataset.pg, true));
+  // myszka na komputerze: kółko i przeciąganie zmieniają stronę
+  let wheelLock = 0;
+  pg.onwheel = e => { const dlt = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; if (Math.abs(dlt) < 15 || Date.now() < wheelLock) return; wheelLock = Date.now() + 450; go(S.homePage + Math.sign(dlt), true); };
+  let dx0 = null, dragged = false;
+  pg.onpointerdown = e => { if (e.pointerType === "mouse") { dx0 = e.clientX; dragged = false; } };
+  pg.onpointerup = e => { if (dx0 === null) return; const dx = e.clientX - dx0; dx0 = null; if (Math.abs(dx) > 40) { dragged = true; go(S.homePage + (dx < 0 ? 1 : -1), true); } };
+  pg.addEventListener("click", e => { if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; } }, true);
+  $$("[data-app]", home).forEach(b => b.onclick = () => openApp(b.dataset.app));
 }
+/* dopasowanie do ekranu: na prawdziwym telefonie pełny ekran bez ramki */
+function fitPhone() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const touch = window.matchMedia && matchMedia("(pointer:coarse)").matches;
+  document.body.classList.toggle("full", touch || w < 500);
+  document.documentElement.style.setProperty("--vh", h + "px");
+}
+fitPhone();
+let fitT;
+window.addEventListener("resize", () => { clearTimeout(fitT); fitT = setTimeout(() => { fitPhone(); if (S.me && !S.app) renderHome(); }, 150); });
 function goHome() {
   if (S.cleanup) { S.cleanup(); S.cleanup = null; }
   $("#app").classList.remove("open"); $("#home").classList.remove("away"); S.app = null;
