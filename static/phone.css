@@ -10,7 +10,7 @@ button{cursor:pointer;border:0;background:none}
 .phone:before,.phone:after{content:"";position:absolute;right:-4px;width:4px;border-radius:0 3px 3px 0;background:#2a2f3a}
 .phone:before{top:170px;height:80px}.phone:after{top:270px;height:50px}
 .screen{position:relative;width:100%;height:100%;border-radius:46px;overflow:hidden;background:#000;isolation:isolate}
-@media (max-width:440px),(max-height:700px){.phone{width:100vw;height:100vh;border-radius:0;padding:0;box-shadow:none;background:#000}.screen{border-radius:0}.island{display:none}.brand{display:none}}
+@media (max-width:440px),(max-height:700px){.phone{width:100vw;height:100vh;height:100dvh;border-radius:0;padding:0;box-shadow:none;background:#000}.screen{border-radius:0}.island{display:none}.brand{display:none}}
 .wall{position:absolute;inset:0;background-size:cover;background-position:center;z-index:-1;transition:background .5s}
 .w-wawel{background:radial-gradient(circle at 75% 18%,#ffe9a8 0 2.5%,transparent 3%),linear-gradient(180deg,#0b1636 0%,#23356e 45%,#7a4e7e 70%,#e08a5a 100%)}
 .w-wisla{background:radial-gradient(120% 60% at 50% 110%,#1d7bd8 0,transparent 60%),linear-gradient(180deg,#071a2e,#0d3b66 55%,#1b6fa8)}
@@ -463,3 +463,15 @@ select.in{appearance:auto}
 .vm-h{display:flex;align-items:center;gap:10px}
 .prank-sub{margin-top:26px;padding:12px 16px;border-radius:16px;background:#ffffff14;font-size:16px;text-align:center;font-style:italic;max-width:100%}
 .tgl{width:50px;height:30px;border-radius:15px;background:#3a3f4b;position:relative;flex:none;padding:0}.tgl i{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .2s}.tgl.on{background:#34c759}.tgl.on i{left:23px}
+
+/* prawdziwy telefon: dotyk, notch, pasek przeglądarki */
+html,body{height:100dvh;overscroll-behavior:none;touch-action:manipulation}
+#screen{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#screen input,#screen textarea,#screen [contenteditable]{-webkit-user-select:text;user-select:text}
+@media (max-width:440px),(max-height:700px){
+  .status{padding-top:calc(8px + env(safe-area-inset-top,0px));height:calc(48px + env(safe-area-inset-top,0px))}
+  .homebar{bottom:calc(8px + env(safe-area-inset-bottom,0px))}
+  .lkpin{padding-top:calc(70px + env(safe-area-inset-top,0px))}
+  #lock{padding-bottom:calc(30px + env(safe-area-inset-bottom,0px))}
+}
+#sleep:after{content:"Dotknij, aby wybudzić";position:absolute;bottom:40px;left:0;right:0;text-align:center;color:#ffffff30;font-size:12px}

@@ -1435,7 +1435,7 @@ function batLeftText() {
   return `Wystarczy na ok. ${min >= 60 ? Math.floor(min / 60) + " h " : ""}${Math.round(min % 60)} min`;
 }
 function batTick() {
-  const dt = 5 / 60;
+  const dt = Math.min(240, Math.max(0, (Date.now() - (BAT.at || Date.now())) / 60000));
   if (BAT.charging) BAT.level = Math.min(100, BAT.level + CHARGE_PER_MIN * dt);
   else if (!PHONE_STATE.dead) BAT.level = Math.max(0, BAT.level - drainRate() * dt);
   saveBat();
@@ -1576,13 +1576,16 @@ function drawLock() {
   $("#lkTorch").classList.toggle("on", PHONE_STATE.torch);
   let y0 = null;
   box.onpointerdown = e => { y0 = e.clientY; };
-  box.onpointerup = e => { if (y0 !== null && (y0 - e.clientY > 40 || Math.abs(y0 - e.clientY) < 6)) unlockStart(); y0 = null; };
+  box.onpointerup = e => { if (y0 !== null && y0 - e.clientY > 40) { e.preventDefault(); unlockStart(); } y0 = null; };
+  box.onclick = e => { if (!e.target.closest("button")) unlockStart(); };
 }
 setInterval(() => { if (PHONE_STATE.locked) drawLock(); }, 15000);
 function unlockStart(after) {
   if (!S.settings.has_pin) return unlockDone(after);
   const box = $("#lock"); let pin = "";
-  box.onpointerdown = box.onpointerup = null;
+  if (box.querySelector(".lkpin")) return;
+  box.onpointerdown = box.onpointerup = box.onclick = null;
+  const shownAt = Date.now();
   box.innerHTML = `<div class="lkpin"><div class="pin-t">Wprowadź kod PIN</div><div class="pin-dots" id="pinDots">${"<i></i>".repeat(4)}</div>
     <div class="pin-err" id="pinErr"></div>
     <div class="pin-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "", 0, "⌫"].map(k => k === "" ? "<span></span>" : `<button data-pk="${k}">${k}</button>`).join("")}</div>
@@ -1593,7 +1596,7 @@ function unlockStart(after) {
     catch (e) { $("#pinErr").textContent = e.message; $("#pinDots").classList.add("shake"); if (navigator.vibrate) navigator.vibrate(200); setTimeout(() => { pin = ""; dots(); const d = $("#pinDots"); if (d) d.classList.remove("shake"); }, 450); }
   };
   $$("[data-pk]", box).forEach(b => b.onclick = e => {
-    e.stopPropagation(); const k = b.dataset.pk;
+    e.stopPropagation(); if (Date.now() - shownAt < 350) return; const k = b.dataset.pk;
     if (k === "⌫") pin = pin.slice(0, -1); else if (pin.length < 4) { pin += k; tone([900 + +k * 30], .03); }
     dots(); if (pin.length === 4) check();
   });
@@ -1601,7 +1604,7 @@ function unlockStart(after) {
 }
 function unlockDone(after) {
   PHONE_STATE.locked = false; PHONE_STATE.lockNotifs = 0; PHONE_STATE.lastAct = Date.now();
-  const box = $("#lock"); if (box) { box.className = "out"; setTimeout(() => { box.className = ""; box.innerHTML = ""; }, 280); }
+  const box = $("#lock"); if (box) { box.onclick = box.onpointerdown = box.onpointerup = null; box.className = "out"; setTimeout(() => { box.className = ""; box.innerHTML = ""; }, 350); }
   tone([700, 1050], .04);
   if (after) after();
 }
@@ -1616,7 +1619,7 @@ setInterval(() => {
   const m = S.settings.autolock;
   if (!S.me || PHONE_STATE.locked || PHONE_STATE.dead || !m) return;
   if (S.call || /^(golab|golebie|snake|saper|g2048)$/.test(S.app || "")) return;  // nie gasimy ekranu w trakcie rozmowy i gry
-  if (Date.now() - PHONE_STATE.lastAct > m * 60000) lockPhone(true);
+  if (Date.now() - PHONE_STATE.lastAct > m * 60000) lockPhone();
 }, 5000);
 
 /* ---------- przycisk boczny (zasilanie) ---------- */
@@ -1684,7 +1687,7 @@ function prankSay(text, after) {
     const v = speechSynthesis.getVoices().find(x => /^pl/i.test(x.lang)); if (v) u.voice = v;
     let done = false; const next = () => { if (!done) { done = true; after && after(); } };
     u.onend = next; setTimeout(next, 600 + text.length * 95);
-    speechSynthesis.cancel(); speechSynthesis.speak(u);
+    speechSynthesis.speak(u);
   } catch { setTimeout(() => after && after(), 2500); }
 }
 function prankCall(e) {
@@ -1707,6 +1710,7 @@ function prankCall(e) {
   const timeout = setTimeout(() => { if (box.classList.contains("ringing")) { end("Nieodebrane"); pushNotif("Nieodebrane połączenie", "Nieznany numer " + num, "📞", "#ff3b30"); } }, 25000);
   $("#pkNo").onclick = () => { clearTimeout(timeout); end("Odrzucono"); };
   $("#pkOk").onclick = () => {
+    try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } catch {}
     clearTimeout(timeout); clearInterval(ringLoop); ringLoop = null;
     box.className = "show";
     $(".bigav", box).textContent = "🧺";
@@ -1857,3 +1861,14 @@ async function boot() {
 boot();
 document.addEventListener("click", e => { if (e.target.closest(".status")) openCC(); });
 document.addEventListener("click", e => { if (e.target.closest("#pwr")) powerButton(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !S.me) return;
+  batTick();
+  if (!S.air && !PHONE_STATE.dead && (!S.ws || S.ws.readyState > 1)) connectWs();
+  refreshMe().catch(() => {});
+  if (S.settings.autolock && Date.now() - PHONE_STATE.lastAct > S.settings.autolock * 60000 && !S.call) lockPhone();
+});
+["touchstart", "pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, function unlockAudio() {
+  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === "suspended") AC.resume(); } catch {}
+  try { if (!window._ttsReady && window.speechSynthesis) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); window._ttsReady = true; } } catch {}
+}, {passive: true}));
