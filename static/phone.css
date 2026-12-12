@@ -427,14 +427,14 @@ select.in{appearance:auto}
 .lk-q{width:50px;height:50px;border-radius:50%;background:#0006;backdrop-filter:blur(10px);font-size:20px}.lk-q.on{background:#fff}
 .lk-hint{font-size:12.5px;text-align:center;opacity:.85;animation:breathe 2.4s infinite}
 @keyframes breathe{50%{opacity:.4}}
-.pin{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;padding-top:40px;background:#000a;margin:-60px -18px -30px;padding:100px 30px 30px;width:calc(100% + 36px);height:calc(100% + 90px);backdrop-filter:blur(18px)}
+.lkpin{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;padding:90px 24px 28px;background:#000a;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);overflow:auto}
 .pin-t{font-size:18px;font-weight:600}
 .pin-dots{display:flex;gap:18px;margin:22px 0 8px}.pin-dots i{width:14px;height:14px;border-radius:50%;border:1.5px solid #fff}.pin-dots i.on{background:#fff}
 .pin-dots.shake{animation:shake .4s}
 @keyframes shake{20%,60%{transform:translateX(-10px)}40%,80%{transform:translateX(10px)}}
 .pin-err{min-height:18px;font-size:13px;color:#ff6b78;margin-bottom:14px}
-.pin-pad{display:grid;grid-template-columns:repeat(3,72px);gap:16px 24px}
-.pin-pad button{width:72px;height:72px;border-radius:50%;background:#ffffff26;font-size:28px;font-weight:500}.pin-pad button:active{background:#ffffff66}
+.pin-pad{display:grid;grid-template-columns:repeat(3,min(72px,20vw));gap:min(16px,2vh) 24px}
+.pin-pad button{width:min(72px,20vw);height:min(72px,20vw);border-radius:50%;background:#ffffff26;font-size:28px;font-weight:500}.pin-pad button:active{background:#ffffff66}
 .pin-cancel{margin-top:auto;font-size:15px;padding:10px}
 #sleep{position:absolute;inset:0;z-index:98;background:#000;display:none;cursor:pointer}#sleep.show{display:block}
 /* bateria rozładowana / ładowanie */

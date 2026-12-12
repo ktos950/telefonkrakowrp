@@ -1563,7 +1563,7 @@ function lockPhone(sleep) {
   if (sleep) sleepScreen(true);
 }
 function drawLock() {
-  const box = $("#lock"); if (!box || !PHONE_STATE.locked || box.querySelector(".pin")) return;
+  const box = $("#lock"); if (!box || !PHONE_STATE.locked || box.querySelector(".lkpin")) return;
   const d = new Date(), recent = PHONE_STATE.notifs.slice(0, Math.min(4, PHONE_STATE.lockNotifs));
   box.innerHTML = `<div class="lk-top">🔒</div>
     <div class="lk-date">${d.toLocaleDateString("pl-PL", {weekday: "long", day: "numeric", month: "long"})}</div>
@@ -1583,7 +1583,7 @@ function unlockStart(after) {
   if (!S.settings.has_pin) return unlockDone(after);
   const box = $("#lock"); let pin = "";
   box.onpointerdown = box.onpointerup = null;
-  box.innerHTML = `<div class="pin"><div class="pin-t">Wprowadź kod PIN</div><div class="pin-dots" id="pinDots">${"<i></i>".repeat(4)}</div>
+  box.innerHTML = `<div class="lkpin"><div class="pin-t">Wprowadź kod PIN</div><div class="pin-dots" id="pinDots">${"<i></i>".repeat(4)}</div>
     <div class="pin-err" id="pinErr"></div>
     <div class="pin-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "", 0, "⌫"].map(k => k === "" ? "<span></span>" : `<button data-pk="${k}">${k}</button>`).join("")}</div>
     <button class="pin-cancel" id="pinCancel">Anuluj</button></div>`;
