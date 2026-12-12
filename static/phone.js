@@ -27,6 +27,7 @@ const token = () => localStorage.getItem(TOKEN_KEY);
 
 /* ---------- API ---------- */
 async function api(path, opt = {}) {
+  if (S.air && !path.startsWith("/api/status")) throw new Error("✈️ Tryb samolotowy – brak sieci");
   const o = {method: opt.method || (opt.body !== undefined || opt.form ? "POST" : "GET"), headers: {"X-KRP": "1"}};
   if (token()) o.headers.Authorization = "Bearer " + token();
   if (opt.form) o.body = opt.form;
@@ -54,16 +55,19 @@ function tone(freqs, dur = .15, type = "sine", gap = 0) {
     }
   } catch {}
 }
+const quiet = () => S.settings && S.settings.dnd;
 const sfx = {
-  sms: () => tone([1318, 1760], .09, "sine", .03),
-  radio: () => tone([880, 660], .07, "square", .02),
+  sms: () => quiet() || tone([1318, 1760], .09, "sine", .03),
+  radio: () => quiet() || tone([880, 660], .07, "square", .02),
   ok: () => tone([660, 990], .08),
-  ring: () => tone([440, 480, 440, 480], .18, "sine", .05),
+  ring: () => quiet() || tone([440, 480, 440, 480], .18, "sine", .05),
 };
 let ringLoop = null;
 
 /* ---------- powiadomienia ---------- */
 function toast(title, text, icon = "🔔", color = "#2f8cff", onclick) {
+  if (title !== "Ups") { try { pushNotif(title, text, icon, color, onclick); } catch {} }
+  if (title !== "Ups" && S.settings && S.settings.dnd && !["🚨", "🚒", "🆘", "⚠️", "🪫"].includes(icon)) return;  // Nie przeszkadzać
   const el = document.createElement("div");
   el.className = "toast";
   el.innerHTML = `<div class="ti" style="background:${color}">${icon}</div><div><b>${esc(title)}</b><span>${esc(text)}</span></div>`;
@@ -119,7 +123,7 @@ const APPS = [
 const DOCK = ["telefon", "sms", "krakgram", "112"];
 
 function iconHtml(a) {
-  const n = a.id === "sms" ? S.unread : a.id === "krakchat" ? S.chatUnread : 0;
+  const n = a.id === "sms" ? S.unread : a.id === "krakchat" ? S.chatUnread : a.id === "telefon" ? S.vmUnread : 0;
   const badge = n ? `<span class="badge">${n > 99 ? "99+" : n}</span>` : "";
   return `<button class="ico" data-app="${a.id}"><div class="sq" style="background:${a.bg}">${a.icon}</div><span>${esc(a.name)}</span>${badge}</button>`;
 }
@@ -223,7 +227,7 @@ async function appTelefon(tab = "kontakty") {
   let d;
   try { d = await loadContacts(); } catch (e) { return fail(e); }
   $("#addC").onclick = () => contactForm();
-  const tabs = `<div class="tabs">${[["kontakty", "Kontakty"], ["ostatnie", "Ostatnie"], ["klawiatura", "Klawiatura"]].map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${n}</button>`).join("")}</div>`;
+  const tabs = `<div class="tabs">${[["kontakty", "Kontakty"], ["ostatnie", "Ostatnie"], ["poczta", "Poczta" + (S.vmUnread ? ` (${S.vmUnread})` : "")], ["klawiatura", "Klawiatura"]].map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${n}</button>`).join("")}</div>`;
   let html = tabs;
   if (tab === "kontakty") {
     html += `<div class="card" style="text-align:center"><div class="hint">Mój numer</div><div style="font-size:22px;font-weight:700;margin-top:4px">${fmt(S.me.number)}</div></div>`;
@@ -231,6 +235,8 @@ async function appTelefon(tab = "kontakty") {
       <div class="row"><div class="av">${esc(initials(c.name))}</div><div class="grow"><div class="t1">${esc(c.name)}</div><div class="t2">${fmt(c.number)}</div></div>
       <button class="ibtn" data-call="${c.number}" title="Zadzwoń">📞</button><button class="ibtn" data-sms="${c.number}" title="SMS">💬</button><button class="ibtn" data-del="${c.number}" title="Usuń">🗑️</button></div>`).join("")}</div>`
       : `<div class="empty"><b>👥</b>Nie masz jeszcze kontaktów.<br>Dodaj kogoś po numerze telefonu.</div>`;
+  } else if (tab === "poczta") {
+    html += `<div id="vmList"><div class="empty"><div class="spin"></div></div></div>`;
   } else if (tab === "ostatnie") {
     const st = {done: "rozmowa", missed: "nieodebrane", rejected: "odrzucone", cancelled: "anulowane", busy: "zajęte"};
     html += d.calls.length ? `<div class="card" style="padding:2px 12px">${d.calls.map(c => {
@@ -254,6 +260,7 @@ async function appTelefon(tab = "kontakty") {
     if (!confirm("Usunąć kontakt?")) return;
     try { await api("/api/contacts/" + b.dataset.del, {method: "DELETE"}); appTelefon("kontakty"); } catch (e) { fail(e); }
   });
+  if (tab === "poczta") voicemailTab(body);
   if (tab === "klawiatura") {
     let v = "";
     const show = () => $("#dial").textContent = fmt(v) || v;
@@ -278,13 +285,23 @@ function contactForm(number = "") {
 
 /* ---------- ROZMOWY ---------- */
 async function dial(number) {
-  try { const d = await api("/api/call", {body: {number}}); showCall(d.call); } catch (e) { fail(e); }
+  try { const d = await api("/api/call", {body: {number}}); showCall(d.call); }
+  catch (e) { fail(e); if (/zajęty/i.test(e.message)) recordVoicemail(number); }
 }
 function showCall(call) {
   S.call = call;
   const box = $("#call"), isl = $("#island");
   clearInterval(S.callTimer); clearInterval(ringLoop); ringLoop = null;
   if (!call || ["ended", "missed", "rejected", "cancelled"].includes(call.status)) {
+    if (call && call.outgoing && ["missed", "rejected"].includes(call.status) && box.classList.contains("show")) {
+      $(".st", box) && ($(".st", box).textContent = call.status === "missed" ? "Nie odbiera" : "Odrzucono");
+      const b = $(".btns", box);
+      if (b) b.innerHTML = `<div><button class="cb ok" id="cVm" style="background:#5e5ce6">📼</button><div class="cbl">Nagraj wiadomość</div></div><div><button class="cb no" id="cX">✕</button><div class="cbl">Zamknij</div></div>`;
+      const close = () => { box.className = ""; box.innerHTML = ""; };
+      $("#cVm").onclick = () => { close(); recordVoicemail(call.number); };
+      $("#cX").onclick = close;
+      isl.classList.remove("live"); S.call = null; return;
+    }
     if (call && box.classList.contains("show")) {
       const txt = {ended: "Rozmowa zakończona", missed: "Nie odebrano", rejected: "Odrzucono", cancelled: "Anulowano"}[call.status];
       $(".st", box) && ($(".st", box).textContent = txt);
@@ -693,6 +710,17 @@ function appUstawienia() {
       <div class="set" style="margin-bottom:0"><div class="ic" style="background:#ff375f">🔊</div><div class="grow"><div class="lbl" style="margin:0 0 4px">Głośność</div><input type="range" min="0" max="100" step="1" id="sVo" value="${st.volume ?? 70}"></div></div>
     </div>
     <p class="hint">Czułość myszki działa w grach (siła strzału, sterowanie) i w KRKmaps (przesuwanie i przybliżanie mapy).</p>
+    <div class="lbl">Blokada i powiadomienia</div>
+    <div class="card">
+      <div class="set"><div class="ic" style="background:#30d158">🔒</div><div class="grow"><b>Kod PIN</b><div class="hint">${st.has_pin ? "Włączony – telefon pyta o PIN przy odblokowaniu" : "Wyłączony – każdy może odblokować"}</div></div>
+        <button class="btn sec" id="sPin" style="width:auto;padding:8px 12px">${st.has_pin ? "Zmień" : "Ustaw"}</button></div>
+      ${st.has_pin ? `<button class="btn sec" id="sPinOff" style="margin-bottom:12px;padding:8px">Wyłącz PIN</button>` : ""}
+      <div class="set"><div class="ic" style="background:#0a84ff">⏱️</div><div class="grow"><b>Autoblokada</b></div>
+        <select class="in" id="sLock" style="width:auto;margin:0;padding:8px">${[[0, "Nigdy"], [1, "1 min"], [2, "2 min"], [5, "5 min"], [10, "10 min"]].map(([v, n]) => `<option value="${v}" ${(st.autolock ?? 0) === v ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+      <div class="set" style="margin-bottom:0"><div class="ic" style="background:#5e5ce6">🌙</div><div class="grow"><b>Nie przeszkadzać</b><div class="hint">Wycisza dźwięki i banery (alarmy zostają)</div></div>
+        <button class="tgl ${st.dnd ? "on" : ""}" id="sDnd"><i></i></button></div>
+    </div>
+    <p class="hint">Bateria, ładowarka, latarka i tryb samolotowy: kliknij pasek u góry ekranu. Przycisk z boku telefonu blokuje ekran.</p>
     <div class="card hint">📱 TelefonKrakowRP · sieć Kraków RP<br>Telefon jest przypisany tylko do Ciebie. Nowy link (i wylogowanie innych urządzeń): komenda <b>/telefon nowy-link</b> na Discordzie.</div>
     <button class="btn red" id="logout">Wyloguj z tego urządzenia</button>`;
   $("#logout").onclick = () => { localStorage.removeItem(TOKEN_KEY); if (BASE) location.reload(); else location.href = "/wyloguj"; };
@@ -704,6 +732,21 @@ function appUstawienia() {
   $("#sBr").oninput = e => later({brightness: +e.target.value});
   $("#sSe").oninput = e => { $("#sSeV").textContent = (e.target.value / 100).toFixed(2) + "×"; later({sensitivity: +e.target.value}); };
   $("#sVo").oninput = e => later({volume: +e.target.value});
+  $("#sLock").onchange = e => saveSettings({autolock: +e.target.value});
+  $("#sDnd").onclick = async () => { await saveSettings({dnd: !S.settings.dnd}); drawStatus(); appUstawienia(); };
+  const pinForm = (title, needOld, newPin) => polSheet(title, `
+    ${needOld ? `<div class="lbl">Obecny PIN</div><input class="in" id="pOld" inputmode="numeric" maxlength="4" type="password">` : ""}
+    ${newPin ? `<div class="lbl">Nowy PIN (4 cyfry)</div><input class="in" id="pNew" inputmode="numeric" maxlength="4" type="password"><div class="lbl">Powtórz PIN</div><input class="in" id="pNew2" inputmode="numeric" maxlength="4" type="password">` : ""}
+    <div class="err" id="pErr"></div><button class="btn" id="pGo">Zapisz</button>`, box => {
+      $("#pGo", box).onclick = async () => {
+        const pin = newPin ? $("#pNew", box).value : "";
+        if (newPin && (!/^\d{4}$/.test(pin) || pin !== $("#pNew2", box).value)) return $("#pErr", box).textContent = "PIN musi mieć 4 cyfry i oba pola muszą być takie same.";
+        try { S.settings = (await api("/api/settings", {body: {pin, old_pin: needOld ? $("#pOld", box).value : ""}})).settings; box.remove(); toast("Blokada ekranu", pin ? "PIN ustawiony." : "PIN wyłączony.", "🔒", "#30d158"); appUstawienia(); }
+        catch (e) { $("#pErr", box).textContent = e.message; }
+      };
+    });
+  $("#sPin").onclick = () => pinForm(st.has_pin ? "Zmień PIN" : "Ustaw PIN", st.has_pin, true);
+  if ($("#sPinOff")) $("#sPinOff").onclick = () => pinForm("Wyłącz PIN", true, false);
 }
 
 /* ---------- Pogoda Kraków (prawdziwa) i Alert RCB ---------- */
@@ -1360,6 +1403,324 @@ function onPoliceEvent(e) {
   if (S.app === "policja" && !$(".sheet-bg")) polReload();
 }
 
+/* ---------- TELEFON JAK PRAWDZIWY: bateria, blokada, sieć, Nie przeszkadzać, powiadomienia, poczta głosowa ---------- */
+const BAT_KEY = "krp_bat", AIR_KEY = "krp_air", NOTIF_KEY = "krp_notifs";
+const BAT = (() => { try { return JSON.parse(localStorage.getItem(BAT_KEY)); } catch { return null; } })() || {level: 86, charging: false, saver: false, at: Date.now()};
+const CHARGE_PER_MIN = 5, DRAIN_PER_MIN = .28, STANDBY_PER_HOUR = 1.2;
+const PHONE_STATE = {locked: false, asleep: false, dead: false, torch: false, lastAct: Date.now(), warned: 100, notifs: [], lockNotifs: 0, signal: 4};
+try { PHONE_STATE.notifs = JSON.parse(localStorage.getItem(NOTIF_KEY)) || []; } catch {}
+S.air = localStorage.getItem(AIR_KEY) === "1";
+const notifHandlers = new Map();
+
+function saveBat() { BAT.at = Date.now(); localStorage.setItem(BAT_KEY, JSON.stringify(BAT)); }
+(function batCatchUp() {  // czas, gdy telefon był zamknięty: ładowanie albo powolne rozładowanie w czuwaniu
+  const min = Math.max(0, (Date.now() - (BAT.at || Date.now())) / 60000);
+  BAT.level = BAT.charging ? Math.min(100, BAT.level + min * CHARGE_PER_MIN) : Math.max(0, BAT.level - min / 60 * STANDBY_PER_HOUR);
+  saveBat();
+})();
+function drainRate() {
+  let r = DRAIN_PER_MIN;
+  if (PHONE_STATE.asleep || PHONE_STATE.locked) r *= .25;
+  if (/^(golab|golebie|snake|saper|g2048)$/.test(S.app || "")) r *= 2.2;
+  if (S.call && S.call.status === "active") r *= 1.6;
+  if (PHONE_STATE.torch) r *= 1.4;
+  r *= .6 + .4 * ((S.settings.brightness ?? 100) / 100);
+  if (BAT.saver) r *= .55;
+  if (S.air) r *= .7;
+  return r;
+}
+function batLeftText() {
+  if (BAT.charging) return BAT.level >= 100 ? "Naładowana" : `Ładowanie · pełna za ok. ${Math.ceil((100 - BAT.level) / CHARGE_PER_MIN)} min`;
+  const min = BAT.level / drainRate();
+  return `Wystarczy na ok. ${min >= 60 ? Math.floor(min / 60) + " h " : ""}${Math.round(min % 60)} min`;
+}
+function batTick() {
+  const dt = 5 / 60;
+  if (BAT.charging) BAT.level = Math.min(100, BAT.level + CHARGE_PER_MIN * dt);
+  else if (!PHONE_STATE.dead) BAT.level = Math.max(0, BAT.level - drainRate() * dt);
+  saveBat();
+  const lvl = Math.round(BAT.level);
+  if (!BAT.charging && !PHONE_STATE.dead) {
+    for (const w of [20, 10, 5]) if (lvl <= w && PHONE_STATE.warned > w) {
+      PHONE_STATE.warned = w;
+      toast("Niski poziom baterii", `Zostało ${lvl}%. ${BAT.saver ? "Podłącz ładowarkę." : "Włącz tryb oszczędzania albo podłącz ładowarkę."}`, "🪫", "#ff9f0a", () => openCC());
+      tone([520, 390], .12);
+    }
+    if (BAT.level <= 0) shutdown();
+  }
+  if (BAT.charging) PHONE_STATE.warned = Math.max(PHONE_STATE.warned, lvl + 1);
+  if (PHONE_STATE.dead && BAT.level >= 3) location.reload();
+  if (BAT.charging && lvl >= 100 && !BAT.fullSaid) { BAT.fullSaid = true; toast("Bateria naładowana", "Możesz odłączyć ładowarkę.", "🔋", "#34c759"); }
+  drawStatus();
+}
+setInterval(batTick, 5000);
+
+function setCharging(on) {
+  BAT.charging = on; BAT.fullSaid = false; saveBat();
+  if (on) {
+    tone([660, 880], .08);
+    const el = document.createElement("div"); el.className = "chg-pop";
+    el.innerHTML = `<div class="chg-bat"><i style="height:${Math.round(BAT.level)}%"></i><b>⚡</b></div><span>${Math.round(BAT.level)}%</span>`;
+    $("#screen").appendChild(el); setTimeout(() => el.remove(), 1700);
+  }
+  drawStatus(); if ($("#cc.show")) drawCC();
+}
+function setSaver(on) { BAT.saver = on; saveBat(); $("#screen").classList.toggle("saver", on); drawStatus(); }
+
+function shutdown() {
+  PHONE_STATE.dead = true;
+  if (S.ws) { S.ws.onclose = null; S.ws.close(); }
+  let box = $("#dead"); if (!box) { box = document.createElement("div"); box.id = "dead"; $("#screen").appendChild(box); }
+  box.innerHTML = `<div class="dead-in"><div class="dead-bat"><i></i></div><p>Bateria rozładowana</p>
+    <button class="btn" id="deadChg">🔌 Podłącz ładowarkę</button><small id="deadInfo">Telefon włączy się sam przy 3%</small></div>`;
+  box.className = "show";
+  $("#deadChg").onclick = () => { setCharging(true); $("#deadChg").textContent = "⚡ Ładowanie…"; $("#deadChg").disabled = true; };
+}
+
+/* ---------- pasek stanu ---------- */
+function drawStatus() {
+  const r = $("#sbR"); if (!r) return;
+  const lvl = Math.round(BAT.level), low = lvl <= 20 && !BAT.charging;
+  const wsOk = S.ws && S.ws.readyState === 1;
+  const bars = S.air || !wsOk ? 0 : PHONE_STATE.signal;
+  r.innerHTML = `${PHONE_STATE.torch ? "🔦" : ""}${S.settings.dnd ? "🌙" : ""}${S.air ? "✈️" : `<span class="sig">${[1, 2, 3, 4].map(i => `<i class="${i <= bars ? "on" : ""}"></i>`).join("")}</span><span>${wsOk ? (bars >= 3 ? "5G" : "LTE") : "Brak sieci"}</span>`}
+    <span class="pct">${lvl}%</span><span class="bat ${BAT.charging ? "chg" : low ? "low" : BAT.saver ? "sav" : ""}"><i style="width:${Math.max(4, lvl)}%"></i>${BAT.charging ? "<b>⚡</b>" : ""}</span>`;
+}
+setInterval(() => { PHONE_STATE.signal = [2, 3, 3, 4, 4, 4][Math.floor(Math.random() * 6)]; drawStatus(); }, 25000);
+
+/* ---------- powiadomienia (historia) ---------- */
+function pushNotif(title, text, icon, color, onclick) {
+  const n = {id: Date.now() + Math.random(), title, text: String(text || "").slice(0, 140), icon, color, at: Date.now()};
+  if (onclick) notifHandlers.set(n.id, onclick);
+  PHONE_STATE.notifs.unshift(n); PHONE_STATE.notifs = PHONE_STATE.notifs.slice(0, 40);
+  localStorage.setItem(NOTIF_KEY, JSON.stringify(PHONE_STATE.notifs));
+  if (PHONE_STATE.locked) { PHONE_STATE.lockNotifs++; drawLock(); }
+  if ($("#cc.show")) drawCC();
+}
+function notifHtml(n) {
+  return `<button class="nc-item" data-nid="${n.id}"><div class="ti" style="background:${esc(n.color || "#2f8cff")}">${n.icon || "🔔"}</div>
+    <div class="grow"><b>${esc(n.title)}</b><span>${esc(n.text)}</span></div><i>${hm(n.at / 1000)}</i></button>`;
+}
+
+/* ---------- centrum sterowania ---------- */
+function openCC() {
+  if (PHONE_STATE.dead) return;
+  let box = $("#cc"); if (!box) { box = document.createElement("div"); box.id = "cc"; $("#screen").appendChild(box); }
+  box.className = "show"; drawCC();
+}
+function drawCC() {
+  const box = $("#cc"); if (!box) return;
+  const st = S.settings, tg = (id, on, ic, label, sub) => `<button class="cc-t ${on ? "on" : ""}" data-cc="${id}"><b>${ic}</b><span>${label}</span><small>${sub}</small></button>`;
+  box.innerHTML = `<div class="cc-in">
+    <div class="cc-grid">
+      ${tg("air", S.air, "✈️", "Samolot", S.air ? "Włączony" : "Wyłączony")}
+      ${tg("dnd", st.dnd, "🌙", "Nie przeszkadzać", st.dnd ? "Wyciszony" : "Wyłączone")}
+      ${tg("saver", BAT.saver, "🔋", "Oszczędzanie", BAT.saver ? "Włączone" : "Wyłączone")}
+      ${tg("chg", BAT.charging, "🔌", "Ładowarka", BAT.charging ? "Podłączona" : "Odłączona")}
+      ${tg("torch", PHONE_STATE.torch, "🔦", "Latarka", PHONE_STATE.torch ? "Świeci" : "Wyłączona")}
+      ${tg("lock", false, "🔒", "Zablokuj", st.has_pin ? "z PIN-em" : "bez PIN-u")}
+    </div>
+    <div class="cc-bat"><span class="bat big ${BAT.charging ? "chg" : ""}"><i style="width:${Math.round(BAT.level)}%"></i></span><b>${Math.round(BAT.level)}%</b><small>${batLeftText()}</small></div>
+    <div class="cc-sl"><span>☀️</span><input type="range" min="30" max="100" id="ccBr" value="${st.brightness ?? 100}"></div>
+    <div class="cc-sl"><span>🔊</span><input type="range" min="0" max="100" id="ccVo" value="${st.volume ?? 70}"></div>
+    <div class="nc-h"><b>Powiadomienia</b>${PHONE_STATE.notifs.length ? `<button id="ncClr">Wyczyść</button>` : ""}</div>
+    <div class="nc-list">${PHONE_STATE.notifs.map(notifHtml).join("") || `<p class="hint" style="text-align:center">Brak powiadomień</p>`}</div>
+    <div class="cc-grab" id="ccClose">⌃</div></div>`;
+  $$("[data-cc]", box).forEach(b => b.onclick = () => ccAction(b.dataset.cc));
+  let t;
+  const later = patch => { Object.assign(S.settings, patch); applySettings(); clearTimeout(t); t = setTimeout(() => saveSettings(patch), 400); };
+  $("#ccBr").oninput = e => later({brightness: +e.target.value});
+  $("#ccVo").oninput = e => later({volume: +e.target.value});
+  if ($("#ncClr")) $("#ncClr").onclick = () => { PHONE_STATE.notifs = []; localStorage.setItem(NOTIF_KEY, "[]"); drawCC(); };
+  $$("[data-nid]", box).forEach(b => b.onclick = () => { const f = notifHandlers.get(+b.dataset.nid); closeCC(); if (f && !PHONE_STATE.locked) f(); });
+  $("#ccClose").onclick = closeCC;
+  box.onclick = e => { if (e.target === box) closeCC(); };
+}
+function closeCC() { const b = $("#cc"); if (b) b.className = ""; }
+async function ccAction(id) {
+  if (id === "air") setAirplane(!S.air);
+  else if (id === "dnd") await saveSettings({dnd: !S.settings.dnd});
+  else if (id === "saver") setSaver(!BAT.saver);
+  else if (id === "chg") setCharging(!BAT.charging);
+  else if (id === "torch") { PHONE_STATE.torch = !PHONE_STATE.torch; $("#screen").classList.toggle("torch", PHONE_STATE.torch); tone([1500], .03); }
+  else if (id === "lock") { closeCC(); lockPhone(); return; }
+  drawStatus(); drawCC();
+}
+function setAirplane(on) {
+  S.air = on; localStorage.setItem(AIR_KEY, on ? "1" : "0");
+  if (on) { if (S.ws) { S.ws.onclose = null; S.ws.close(); } toast("Tryb samolotowy", "Brak połączeń, SMS-ów i internetu.", "✈️", "#ff9f0a"); }
+  else { connectWs(); setTimeout(() => { refreshMe(); drawStatus(); }, 800); toast("Tryb samolotowy wyłączony", "Telefon łączy się z siecią Kraków RP…", "📶", "#34c759"); }
+  drawStatus();
+}
+
+/* ---------- ekran blokady ---------- */
+function lockPhone(sleep) {
+  if (PHONE_STATE.dead || !S.me) return;
+  PHONE_STATE.locked = true; PHONE_STATE.lockNotifs = 0;
+  closeCC();
+  let box = $("#lock"); if (!box) { box = document.createElement("div"); box.id = "lock"; $("#screen").appendChild(box); }
+  box.className = "show"; drawLock();
+  if (sleep) sleepScreen(true);
+}
+function drawLock() {
+  const box = $("#lock"); if (!box || !PHONE_STATE.locked || box.querySelector(".pin")) return;
+  const d = new Date(), recent = PHONE_STATE.notifs.slice(0, Math.min(4, PHONE_STATE.lockNotifs));
+  box.innerHTML = `<div class="lk-top">🔒</div>
+    <div class="lk-date">${d.toLocaleDateString("pl-PL", {weekday: "long", day: "numeric", month: "long"})}</div>
+    <div class="lk-time">${d.toLocaleTimeString("pl-PL", {hour: "2-digit", minute: "2-digit"})}</div>
+    <div class="lk-wx">${typeof wxShort === "function" ? wxShort() : ""}</div>
+    <div class="lk-notifs">${recent.map(notifHtml).join("")}${PHONE_STATE.lockNotifs > 4 ? `<p class="hint" style="text-align:center">+${PHONE_STATE.lockNotifs - 4} więcej</p>` : ""}</div>
+    <div class="lk-bottom"><button class="lk-q" id="lkTorch">🔦</button><div class="lk-hint">${BAT.charging ? `⚡ Ładowanie ${Math.round(BAT.level)}%<br>` : ""}Przesuń w górę lub kliknij, aby odblokować</div><button class="lk-q" id="lkCam">📷</button></div>`;
+  $("#lkTorch").onclick = e => { e.stopPropagation(); ccAction("torch"); $("#lkTorch").classList.toggle("on", PHONE_STATE.torch); };
+  $("#lkCam").onclick = e => { e.stopPropagation(); unlockStart(() => openApp("aparat")); };
+  $("#lkTorch").classList.toggle("on", PHONE_STATE.torch);
+  let y0 = null;
+  box.onpointerdown = e => { y0 = e.clientY; };
+  box.onpointerup = e => { if (y0 !== null && (y0 - e.clientY > 40 || Math.abs(y0 - e.clientY) < 6)) unlockStart(); y0 = null; };
+}
+setInterval(() => { if (PHONE_STATE.locked) drawLock(); }, 15000);
+function unlockStart(after) {
+  if (!S.settings.has_pin) return unlockDone(after);
+  const box = $("#lock"); let pin = "";
+  box.onpointerdown = box.onpointerup = null;
+  box.innerHTML = `<div class="pin"><div class="pin-t">Wprowadź kod PIN</div><div class="pin-dots" id="pinDots">${"<i></i>".repeat(4)}</div>
+    <div class="pin-err" id="pinErr"></div>
+    <div class="pin-pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "", 0, "⌫"].map(k => k === "" ? "<span></span>" : `<button data-pk="${k}">${k}</button>`).join("")}</div>
+    <button class="pin-cancel" id="pinCancel">Anuluj</button></div>`;
+  const dots = () => $$("#pinDots i").forEach((d, i) => d.classList.toggle("on", i < pin.length));
+  const check = async () => {
+    try { await api("/api/pin", {body: {pin}}); unlockDone(after); }
+    catch (e) { $("#pinErr").textContent = e.message; $("#pinDots").classList.add("shake"); if (navigator.vibrate) navigator.vibrate(200); setTimeout(() => { pin = ""; dots(); const d = $("#pinDots"); if (d) d.classList.remove("shake"); }, 450); }
+  };
+  $$("[data-pk]", box).forEach(b => b.onclick = e => {
+    e.stopPropagation(); const k = b.dataset.pk;
+    if (k === "⌫") pin = pin.slice(0, -1); else if (pin.length < 4) { pin += k; tone([900 + +k * 30], .03); }
+    dots(); if (pin.length === 4) check();
+  });
+  $("#pinCancel").onclick = e => { e.stopPropagation(); box.innerHTML = ""; drawLock(); };
+}
+function unlockDone(after) {
+  PHONE_STATE.locked = false; PHONE_STATE.lockNotifs = 0; PHONE_STATE.lastAct = Date.now();
+  const box = $("#lock"); if (box) { box.className = "out"; setTimeout(() => { box.className = ""; box.innerHTML = ""; }, 280); }
+  tone([700, 1050], .04);
+  if (after) after();
+}
+function sleepScreen(on) {
+  PHONE_STATE.asleep = on;
+  let s = $("#sleep"); if (!s) { s = document.createElement("div"); s.id = "sleep"; $("#screen").appendChild(s); s.onclick = () => sleepScreen(false); }
+  s.className = on ? "show" : "";
+}
+// autoblokada po bezczynności
+["pointerdown", "keydown", "wheel"].forEach(ev => document.addEventListener(ev, () => { PHONE_STATE.lastAct = Date.now(); }, true));
+setInterval(() => {
+  const m = S.settings.autolock;
+  if (!S.me || PHONE_STATE.locked || PHONE_STATE.dead || !m) return;
+  if (S.call || /^(golab|golebie|snake|saper|g2048)$/.test(S.app || "")) return;  // nie gasimy ekranu w trakcie rozmowy i gry
+  if (Date.now() - PHONE_STATE.lastAct > m * 60000) lockPhone(true);
+}, 5000);
+
+/* ---------- przycisk boczny (zasilanie) ---------- */
+function powerButton() {
+  if (PHONE_STATE.dead || !S.me) return;
+  if (PHONE_STATE.asleep) { sleepScreen(false); return; }
+  if (!PHONE_STATE.locked) lockPhone(true); else sleepScreen(true);
+}
+
+/* ---------- poczta głosowa ---------- */
+async function recordVoicemail(number) {
+  const who = nameOf(number) || fmt(number);
+  const live = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  polSheet("📼 Poczta głosowa", `<p class="hint" style="margin-top:0"><b>${esc(who)}</b> nie odbiera. Zostaw wiadomość – usłyszy ją w zakładce Poczta.</p>
+    ${live ? `<div class="vm-rec"><button class="vm-btn" id="vmRec">🎙️</button><div class="vm-time" id="vmTime">0:00 / 1:00</div><div class="hint" id="vmHint">Kliknij, aby nagrać</div></div>`
+      : `<div class="card hint">Przeglądarka nie daje dostępu do mikrofonu na tej stronie (strona bez https).<br>Nagraj wiadomość dyktafonem w telefonie i wybierz plik:</div>
+         <button class="btn sec" id="vmPick">🎙️ Wybierz nagranie</button><input type="file" id="vmFile" accept="audio/*" capture hidden>`}
+    <audio id="vmPrev" controls hidden style="width:100%;margin-top:10px"></audio>
+    <div class="err" id="vmErr"></div><button class="btn" id="vmSend" disabled>📤 Wyślij wiadomość</button>`, box => {
+      let blob = null, secs = 0, rec = null, stream = null, timer = null;
+      const ready = (b, s) => { blob = b; secs = Math.max(1, Math.round(s)); const a = $("#vmPrev", box); a.src = URL.createObjectURL(b); a.hidden = false; $("#vmSend", box).disabled = false; };
+      if (live) $("#vmRec", box).onclick = async () => {
+        if (rec) { rec.stop(); return; }
+        try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); } catch { $("#vmErr", box).textContent = "Brak dostępu do mikrofonu."; return; }
+        const chunks = []; rec = new MediaRecorder(stream); const t0 = Date.now();
+        rec.ondataavailable = e => chunks.push(e.data);
+        rec.onstop = () => { clearInterval(timer); stream.getTracks().forEach(t => t.stop()); ready(new Blob(chunks, {type: rec.mimeType || "audio/webm"}), (Date.now() - t0) / 1000); rec = null; $("#vmRec", box).classList.remove("on"); $("#vmRec", box).textContent = "🎙️"; $("#vmHint", box).textContent = "Nagraj ponownie lub wyślij"; };
+        rec.start(); $("#vmRec", box).classList.add("on"); $("#vmRec", box).textContent = "⏹"; $("#vmHint", box).textContent = "Nagrywanie… kliknij, aby zakończyć";
+        timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("#vmTime", box).textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} / 1:00`; if (s >= 60) rec && rec.stop(); }, 250);
+      };
+      else {
+        $("#vmPick", box).onclick = () => $("#vmFile", box).click();
+        $("#vmFile", box).onchange = e => { const f = e.target.files[0]; if (!f) return; const a = new Audio(URL.createObjectURL(f)); a.onloadedmetadata = () => ready(f, isFinite(a.duration) ? a.duration : 5); a.onerror = () => ready(f, 5); };
+      }
+      $("#vmSend", box).onclick = async () => {
+        if (!blob) return;
+        const form = new FormData(); form.append("number", number); form.append("duration", String(secs)); form.append("audio", blob, "poczta.webm");
+        $("#vmSend", box).disabled = true;
+        try { await api("/api/poczta", {form}); box.remove(); toast("Poczta głosowa", `Wiadomość dla ${who} wysłana.`, "📼", "#34c759"); }
+        catch (e) { $("#vmErr", box).textContent = e.message; $("#vmSend", box).disabled = false; }
+      };
+    });
+}
+async function voicemailTab(body) {
+  let d;
+  try { d = await api("/api/poczta"); } catch (e) { return fail(e); }
+  const list = $("#vmList", body); if (!list) return;
+  list.innerHTML = d.voicemail.map(v => `<div class="card vm-item ${v.listened ? "" : "new"}">
+    <div class="vm-h"><div class="av">${esc(initials(nameOf(v.caller) || "📼"))}</div><div class="grow"><div class="t1">${esc(nameOf(v.caller) || fmt(v.caller))}</div>
+      <div class="t2">${new Date(v.created_at * 1000).toLocaleString("pl-PL", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})} · ${v.duration} s${v.listened ? "" : " · <b style='color:#2f8cff'>nowa</b>"}</div></div>
+      <button class="ibtn" data-vcall="${esc(v.caller)}">📞</button><button class="ibtn" data-vdel="${v.id}">🗑️</button></div>
+    <audio controls preload="none" src="${BASE}/u/${esc(v.audio)}" data-vid="${v.id}"></audio></div>`).join("")
+    || `<div class="empty"><b>📼</b>Brak wiadomości głosowych.<br>Gdy ktoś się do Ciebie nie dodzwoni, może zostawić nagranie.</div>`;
+  $$("audio[data-vid]", list).forEach(a => a.onplay = () => { api(`/api/poczta/${a.dataset.vid}/odsluchana`, {body: {}}).catch(() => {}); a.closest(".vm-item").classList.remove("new"); refreshMe(); });
+  $$("[data-vcall]", list).forEach(b => b.onclick = () => dial(b.dataset.vcall));
+  $$("[data-vdel]", list).forEach(b => b.onclick = async () => { if (!confirm("Usunąć wiadomość?")) return; try { await api("/api/poczta/" + b.dataset.vdel, {method: "DELETE"}); voicemailTab(body); refreshMe(); } catch (e) { fail(e); } });
+}
+
+/* ---------- żart: „Chodzi panu pralka?” ---------- */
+function prankSay(text, after) {
+  const sub = $("#prankSub"); if (sub) sub.textContent = "„" + text + "”";
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "pl-PL"; u.rate = .95; u.pitch = .8; u.volume = Math.max(.2, (S.settings.volume ?? 70) / 100);
+    const v = speechSynthesis.getVoices().find(x => /^pl/i.test(x.lang)); if (v) u.voice = v;
+    let done = false; const next = () => { if (!done) { done = true; after && after(); } };
+    u.onend = next; setTimeout(next, 600 + text.length * 95);
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  } catch { setTimeout(() => after && after(), 2500); }
+}
+function prankCall(e) {
+  if (S.call || PHONE_STATE.dead || S.air) return;
+  const box = $("#call"), num = e.number || "+48 " + String(Math.floor(500000000 + Math.random() * 299999999)).replace(/(\d{3})(\d{3})(\d{3})/, "$1 $2 $3");
+  if (PHONE_STATE.asleep) sleepScreen(false);
+  S.prank = true;
+  box.className = "show ringing";
+  box.innerHTML = `<div class="bigav">❓</div><div class="who">Nieznany numer</div><div class="num">${esc(num)}</div><div class="st">Połączenie przychodzące…</div>
+    <div class="btns"><div><button class="cb no" id="pkNo">📵</button><div class="cbl">Odrzuć</div></div><div><button class="cb ok" id="pkOk">📞</button><div class="cbl">Odbierz</div></div></div>`;
+  clearInterval(ringLoop); sfx.ring(); ringLoop = setInterval(sfx.ring, 1600);
+  if (navigator.vibrate) navigator.vibrate([500, 300, 500, 300, 500]);
+  const end = (txt = "Rozmowa zakończona") => {
+    clearInterval(ringLoop); ringLoop = null; clearInterval(S.prankT); try { speechSynthesis.cancel(); } catch {}
+    const st = $(".st", box); if (st) st.textContent = txt;
+    const b = $(".btns", box); if (b) b.style.visibility = "hidden";
+    $("#island").classList.remove("live");
+    setTimeout(() => { if (S.prank) { box.className = ""; box.innerHTML = ""; S.prank = false; } }, 1600);
+  };
+  const timeout = setTimeout(() => { if (box.classList.contains("ringing")) { end("Nieodebrane"); pushNotif("Nieodebrane połączenie", "Nieznany numer " + num, "📞", "#ff3b30"); } }, 25000);
+  $("#pkNo").onclick = () => { clearTimeout(timeout); end("Odrzucono"); };
+  $("#pkOk").onclick = () => {
+    clearTimeout(timeout); clearInterval(ringLoop); ringLoop = null;
+    box.className = "show";
+    $(".bigav", box).textContent = "🧺";
+    $(".btns", box).innerHTML = `<div><button class="cb no" id="pkEnd">📵</button><div class="cbl">Rozłącz</div></div>`;
+    box.insertAdjacentHTML("beforeend", `<div class="prank-sub" id="prankSub">…</div>`);
+    box.insertBefore($("#prankSub"), $(".btns", box));
+    $("#pkEnd").onclick = () => end();
+    const t0 = Date.now(), isl = $("#island"); isl.classList.add("live");
+    S.prankT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000), v = `00:${String(s).padStart(2, "0")}`; const st = $(".st", box); if (st) st.textContent = v; $("#islandPill").textContent = "● " + v; }, 500);
+    setTimeout(() => prankSay("Dzień dobry. Chodzi panu pralka?", () =>
+      setTimeout(() => prankSay("Jak tak, to niech pan ją łapie, bo panu spierdoli!", () => setTimeout(() => end(), 1200)), 2600)), 900);
+  };
+}
+try { speechSynthesis.getVoices(); } catch {}
 const APPS_FN = {
   bank: appBank, telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
   aparat: appAparat, galeria: appGaleria, mapa: appMapa, "112": app112, ustawienia: appUstawienia,
@@ -1371,10 +1732,11 @@ window.KRK = {api, toast, fail, esc, appShell, sfx, tone, S};
 
 /* ---------- na żywo ---------- */
 function connectWs() {
+  if (S.air || PHONE_STATE.dead) return;
   if (S.ws && S.ws.readyState <= 1) return;
   const ws = new WebSocket(BASE ? BASE.replace(/^http/, "ws") + "/ws" : (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
   S.ws = ws;
-  ws.onopen = () => { if (token()) ws.send(JSON.stringify({auth: token()})); };
+  ws.onopen = () => { if (token()) ws.send(JSON.stringify({auth: token()})); setTimeout(drawStatus, 300); };
   ws.onmessage = ev => {
     let e; try { e = JSON.parse(ev.data); } catch { return; }
     if (e.type === "sms") {
@@ -1397,6 +1759,12 @@ function connectWs() {
       if (e.message.user_id !== S.me.user_id) sfx.radio();
     } else if (e.type === "chat" || e.type === "chat_room" || e.type === "groupcall" || e.type === "groupcall_end") {
       onChatEvent(e);
+    } else if (e.type === "voicemail") {
+      S.vmUnread = (S.vmUnread || 0) + 1; if (!S.app) renderHome();
+      const v = e.voicemail;
+      toast("📼 Poczta głosowa", `Nowa wiadomość od ${nameOf(v.caller) || fmt(v.caller)} (${v.duration} s)`, "📼", "#34c759", () => { openApp("telefon"); appTelefon("poczta"); });
+    } else if (e.type === "prank") {
+      prankCall(e);
     } else if (e.type === "police") {
       onPoliceEvent(e);
     } else if (e.type === "osp" || e.type === "osp_update") {
@@ -1410,14 +1778,14 @@ function connectWs() {
       toast(e.app === "krakgram" ? "Krakgram" : "Powiadomienie", e.text, e.app === "krakgram" ? "❤️" : "🔔", "#d62976");
     }
   };
-  ws.onclose = () => setTimeout(connectWs, 3000);
+  ws.onclose = () => { drawStatus(); if (!S.air) setTimeout(connectWs, 3000); };
 }
 
 async function refreshMe() {
   try {
     const d = await api("/api/me");
     Object.assign(S, {me: d.me, wallet: d.wallet, unread: d.unread, radio: d.radio, services: d.services, tracks: d.tracks, session: d.session,
-      chatUnread: d.chat_unread || 0, osp: !!d.osp, police: !!d.police, ospKinds: d.osp_kinds || [], ospPeople: d.osp_people || []});
+      chatUnread: d.chat_unread || 0, vmUnread: d.voicemail_unread || 0, osp: !!d.osp, police: !!d.police, ospKinds: d.osp_kinds || [], ospPeople: d.osp_people || []});
     if (!S.app) renderHome();
     return d;
   } catch {}
@@ -1473,7 +1841,11 @@ async function boot() {
     if (!d) return onboarding();
     S.settings = d.settings || {}; applySettings();
     await loadContacts().catch(() => {});
-    renderHome(); connectWs();
+    renderHome();
+    $("#screen").classList.toggle("saver", BAT.saver); drawStatus();
+    if (BAT.level < 1) return shutdown();
+    connectWs();
+    lockPhone();
     if (d.call) showCall(d.call);
     else if (d.osp_alarm) showOsp(d.osp_alarm);
     else if (d.alert && d.alert.id > +localStorage.getItem(RCB_SEEN)) showRcb(d.alert);
@@ -1483,3 +1855,5 @@ async function boot() {
   }
 }
 boot();
+document.addEventListener("click", e => { if (e.target.closest(".status")) openCC(); });
+document.addEventListener("click", e => { if (e.target.closest("#pwr")) powerButton(); });
