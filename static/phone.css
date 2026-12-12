@@ -643,33 +643,3 @@ body.full input,body.full textarea,body.full select{font-size:16px !important}
 .sw-fx b{font-size:22px}.sw-fx small{color:#667085}
 @keyframes swFx{0%{opacity:0;transform:scale(1.05)}15%,70%{opacity:1;transform:none}100%{opacity:0}}
 #screen:has(#app.open.mob) .status{color:#111;text-shadow:none}
-
-/* Nieruchomości */
-.dom-logo{font-weight:800}
-.dom-regs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:6px;scrollbar-width:none}
-.dom-regs button{flex:none;padding:8px 12px;border-radius:999px;background:var(--card,#1b2029);border:1px solid #ffffff14;color:inherit;font-size:13px;font-weight:600}
-.dom-regs button.on{background:#2f9e6e;border-color:#2f9e6e;color:#fff}
-.dom-rdesc{margin:2px 4px 8px}
-.dom-card{padding:0;overflow:hidden}
-.dom-img{position:relative;height:110px;display:grid;place-items:center}
-.dom-img span{font-size:58px;filter:drop-shadow(0 6px 10px #0005)}
-.dom-img i{position:absolute;left:10px;bottom:8px;font-style:normal;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px;background:#0006;color:#fff}
-.dom-img em{position:absolute;right:10px;top:8px;font-style:normal;font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px;background:#fff;color:#145a43}
-.dom-info{padding:12px 14px}
-.dom-t b{display:block;font-size:16px}.dom-t small{color:#8b93a7;font-size:12px}
-.dom-feat{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
-.dom-feat span{font-size:12px;padding:4px 8px;border-radius:8px;background:#ffffff0d}
-.dom-buy{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.dom-buy b{font-size:19px;color:#4cd694}
-.dom-go{background:#2f9e6e !important;color:#fff !important;width:auto;padding:10px 22px}
-.dom-go.big{width:100%;padding:15px}
-.dom-kv{display:flex;justify-content:space-between;gap:10px;padding:6px 0;font-size:13.5px;border-bottom:1px solid #ffffff0d}
-.dom-kv span{color:#8b93a7}
-.dom-own .dom-mg{margin-top:10px}
-.dom-debt{display:flex;align-items:center;gap:8px;padding:8px 10px;margin-bottom:6px;border-radius:10px;background:#e5484d22;color:#ff8b8f;font-size:13px}
-.dom-debt b{flex:1}.btn.sm{width:auto;padding:6px 12px;font-size:13px;margin:0}
-.dom-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
-.dom-sum div{background:#ffffff0d;border-radius:14px;padding:10px;text-align:center}
-.dom-sum b{display:block;font-size:15px}.dom-sum span{font-size:11px;color:#8b93a7}
-.dom-sh{text-align:center;margin-bottom:10px}.dom-sh span{font-size:52px;display:block}.dom-sh b{display:block;font-size:18px}.dom-sh small{color:#8b93a7}
-.mob-sub{display:block;font-size:11px;color:#667085}
