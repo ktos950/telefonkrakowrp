@@ -107,6 +107,7 @@ const APPS = [
   {id: "eremiza", name: "e-Remiza", icon: "🚒", bg: "linear-gradient(160deg,#ff5f3c,#a3120a)", osp: true},
   {id: "krakgram", name: "Krakgram", icon: "📸", bg: "linear-gradient(45deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5)"},
   {id: "bank", name: "Bank", icon: "🏦", bg: "linear-gradient(160deg,#1b5fd1,#0b2d6e)"},
+  {id: "muzyka", name: "Muzyka", icon: "🎵", bg: "linear-gradient(160deg,#ff2d55,#8a1fd1)"},
   {id: "urban", name: "Urban RP", icon: "🚕", bg: "linear-gradient(160deg,#2b2b2b,#000)"},
   {id: "krakbet", name: "KrakBet", icon: "⚽", bg: "linear-gradient(160deg,#1ed760,#0a5c2c)"},
   {id: "pogoda", name: "Pogoda", icon: "🌤️", bg: "linear-gradient(160deg,#4fb3ff,#1c5fd6)"},
@@ -145,6 +146,7 @@ function renderHome() {
   const apps = APPS.filter(a => !DOCK.includes(a.id) && (!a.osp || S.osp) && (!a.police || S.police));
   // 1) szkielet, żeby zmierzyć, ile miejsca jest naprawdę na tym ekranie
   home.innerHTML = `<div class="pages" id="pages"><div class="page">${widget}<div class="grid"></div></div></div>
+    <div id="homeMini">${musMiniHtml()}</div>
     <div class="dots" id="dots"><i class="on"></i></div>
     <div class="dock">${DOCK.map(id => iconHtml(APPS.find(a => a.id === id))).join("")}</div>`;
   const pg = $("#pages"), PW = pg.clientWidth || 360, PH = pg.clientHeight || 500;
@@ -172,6 +174,7 @@ function renderHome() {
   pg.onpointerup = e => { if (dx0 === null) return; const dx = e.clientX - dx0; dx0 = null; if (Math.abs(dx) > 40) { dragged = true; go(S.homePage + (dx < 0 ? 1 : -1), true); } };
   pg.addEventListener("click", e => { if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; } }, true);
   $$("[data-app]", home).forEach(b => b.onclick = () => openApp(b.dataset.app));
+  musBindMini($("#homeMini"));
 }
 /* dopasowanie do ekranu: na prawdziwym telefonie pełny ekran bez ramki */
 function fitPhone() {
@@ -1510,6 +1513,7 @@ function setSaver(on) { BAT.saver = on; saveBat(); $("#screen").classList.toggle
 function shutdown() {
   PHONE_STATE.dead = true;
   if (S.ws) { S.ws.onclose = null; S.ws.close(); }
+  try { musStop(); } catch {}
   let box = $("#dead"); if (!box) { box = document.createElement("div"); box.id = "dead"; $("#screen").appendChild(box); }
   box.innerHTML = `<div class="dead-in"><div class="dead-bat"><i></i></div><p>Bateria rozładowana</p>
     <button class="btn" id="deadChg">🔌 Podłącz ładowarkę</button><small id="deadInfo">Telefon włączy się sam przy 3%</small></div>`;
@@ -1523,7 +1527,7 @@ function drawStatus() {
   const lvl = Math.round(BAT.level), low = lvl <= 20 && !BAT.charging;
   const wsOk = S.ws && S.ws.readyState === 1;
   const bars = S.air || !wsOk ? 0 : PHONE_STATE.signal;
-  r.innerHTML = `${PHONE_STATE.torch ? "🔦" : ""}${S.settings.dnd ? "🌙" : ""}${S.air ? "✈️" : `<span class="sig">${[1, 2, 3, 4].map(i => `<i class="${i <= bars ? "on" : ""}"></i>`).join("")}</span><span>${wsOk ? (bars >= 3 ? "5G" : "LTE") : "Brak sieci"}</span>`}
+  r.innerHTML = `${typeof MUS !== "undefined" && MUS.st ? "🎵" : ""}${PHONE_STATE.torch ? "🔦" : ""}${S.settings.dnd ? "🌙" : ""}${S.air ? "✈️" : `<span class="sig">${[1, 2, 3, 4].map(i => `<i class="${i <= bars ? "on" : ""}"></i>`).join("")}</span><span>${wsOk ? (bars >= 3 ? "5G" : "LTE") : "Brak sieci"}</span>`}
     <span class="pct">${lvl}%</span><span class="bat ${BAT.charging ? "chg" : low ? "low" : BAT.saver ? "sav" : ""}"><i style="width:${Math.max(4, lvl)}%"></i>${BAT.charging ? "<b>⚡</b>" : ""}</span>`;
 }
 setInterval(() => { PHONE_STATE.signal = [2, 3, 3, 4, 4, 4][Math.floor(Math.random() * 6)]; drawStatus(); }, 25000);
@@ -1588,7 +1592,7 @@ async function ccAction(id) {
 }
 function setAirplane(on) {
   S.air = on; localStorage.setItem(AIR_KEY, on ? "1" : "0");
-  if (on) { if (S.ws) { S.ws.onclose = null; S.ws.close(); } toast("Tryb samolotowy", "Brak połączeń, SMS-ów i internetu.", "✈️", "#ff9f0a"); }
+  if (on) { if (S.ws) { S.ws.onclose = null; S.ws.close(); } if (MUS.st) musStop(); toast("Tryb samolotowy", "Brak połączeń, SMS-ów i internetu.", "✈️", "#ff9f0a"); }
   else { connectWs(); setTimeout(() => { refreshMe(); drawStatus(); }, 800); toast("Tryb samolotowy wyłączony", "Telefon łączy się z siecią Kraków RP…", "📶", "#34c759"); }
   drawStatus();
 }
@@ -1985,8 +1989,123 @@ function onTaxiEvent(e) {
   if (S.app === "urban") appUrban();
 }
 
+/* ---------- Muzyka: prawdziwe stacje radiowe (najpierw krakowskie) ---------- */
+const STATIONS = [
+  {id: "rmffm", name: "RMF FM", tag: "Kraków · hity", color: "#f5a623", icon: "📻", url: "https://rs202-krk.rmfstream.pl/rmf_fm", krk: true},
+  {id: "rkrakow", name: "Radio Kraków", tag: "Kraków · informacje i muzyka", color: "#d81e2c", icon: "🐉", url: "https://stream3.nadaje.com:9117/radiokrakow", krk: true},
+  {id: "rkkultura", name: "Radio Kraków Kultura", tag: "Kraków · kultura", color: "#7b3fbf", icon: "🎭", url: "https://stream4.nadaje.com:9777/RKKultura", krk: true},
+  {id: "offradio", name: "Offradio Kraków", tag: "Kraków · alternatywa", color: "#1c1c1c", icon: "🎧", url: "https://stream4.nadaje.com:13333/offradiokrakow", krk: true},
+  {id: "maxxxkrk", name: "RMF MAXX Kraków", tag: "Kraków · dance", color: "#e6007e", icon: "💃", url: "https://rs102-krk.rmfstream.pl/MAXXXKRA", krk: true},
+  {id: "eskakrk", name: "Radio Eska Kraków", tag: "Kraków · pop", color: "#00a0e3", icon: "⭐", url: "https://ic1.smcdn.pl/2070-1.mp3", krk: true},
+  {id: "eska2krk", name: "Eska2 Kraków", tag: "Kraków · pop", color: "#0072bc", icon: "✨", url: "https://ic2.smcdn.pl/1070-1.mp3", krk: true},
+  {id: "pluskrk", name: "Radio Plus Kraków", tag: "Kraków · przeboje", color: "#2e8b57", icon: "➕", url: "https://ic2.smcdn.pl/4070-1.mp3", krk: true},
+  {id: "rockkrk", name: "Rock Radio Kraków", tag: "Kraków · rock", color: "#444", icon: "🎸", url: "https://radiostream.pl/tuba9000-1.mp3", krk: true},
+  {id: "beatcity", name: "Beat City Kraków", tag: "Kraków · klub", color: "#ff6a00", icon: "🔊", url: "https://radio.beatcity.pl/listen/beat_city_krakow/radio.mp3", krk: true},
+  {id: "zet", name: "Radio ZET", tag: "Polska · hity", color: "#e30613", icon: "🔴", url: "https://r.dcs.redcdn.pl/sc/o2/Eurozet/live/audio.livx?audio=5"},
+  {id: "r357", name: "Radio 357", tag: "Polska · muzyka i rozmowy", color: "#111", icon: "3️⃣", url: "https://stream.radio357.pl/"},
+  {id: "anty", name: "Antyradio", tag: "Polska · rock", color: "#b31b1b", icon: "🤘", url: "https://n-4-2.dcs.redcdn.pl/sc/o2/Eurozet/live/antyradio.livx?audio=5"},
+  {id: "classic", name: "RMF Classic", tag: "Polska · muzyka filmowa", color: "#6b4f2a", icon: "🎻", url: "https://rs201-krk.rmfstream.pl/rmf_classic"},
+  {id: "vox", name: "VOX FM", tag: "Polska · disco", color: "#ffcc00", icon: "🪩", url: "https://ic2.smcdn.pl/3990-1.aac"},
+  {id: "zlote", name: "Złote Przeboje", tag: "Polska · klasyki", color: "#c9a227", icon: "🏅", url: "https://radiostream.pl/tuba8928-1.mp3"},
+  {id: "melo", name: "Meloradio", tag: "Polska · spokojnie", color: "#e86aa6", icon: "🌸", url: "https://ml01.cdn.eurozet.pl/mel-net.mp3"},
+];
+const MUS = {audio: null, st: null, state: "stop", sleep: null, sleepAt: 0};
+let musFav = []; try { musFav = JSON.parse(localStorage.getItem("krp_mus_fav")) || []; } catch {}
+function musVolume() { return Math.max(0, Math.min(1, (S.settings.volume ?? 70) / 100)); }
+function musPlay(st) {
+  if (S.air) return fail(new Error("✈️ Tryb samolotowy – brak sieci"));
+  if (!MUS.audio) {
+    MUS.audio = new Audio(); MUS.audio.preload = "none";
+    MUS.audio.addEventListener("playing", () => { MUS.state = "play"; musRefresh(); });
+    MUS.audio.addEventListener("waiting", () => { if (MUS.st) { MUS.state = "load"; musRefresh(); } });
+    MUS.audio.addEventListener("error", () => { if (!MUS.st) return; toast("Muzyka", `Nie udało się połączyć z ${MUS.st.name}. Spróbuj innej stacji.`, "🎵", "#ff2d55"); musStop(); });
+  }
+  MUS.st = st; MUS.state = "load";
+  MUS.audio.src = st.url; MUS.audio.volume = musVolume();
+  MUS.audio.play().catch(() => { MUS.state = "stop"; musRefresh(); });
+  localStorage.setItem("krp_mus_last", st.id);
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({title: st.name, artist: st.tag, album: "TelefonKrakowRP"});
+      navigator.mediaSession.setActionHandler("pause", () => musStop());
+      navigator.mediaSession.setActionHandler("stop", () => musStop());
+      navigator.mediaSession.setActionHandler("play", () => musPlay(st));
+      navigator.mediaSession.setActionHandler("nexttrack", () => musStep(1));
+      navigator.mediaSession.setActionHandler("previoustrack", () => musStep(-1));
+    } catch {}
+  }
+  musRefresh();
+}
+function musStop() {
+  if (MUS.audio) { MUS.audio.pause(); MUS.audio.removeAttribute("src"); MUS.audio.load(); }
+  MUS.state = "stop"; MUS.st = null; clearTimeout(MUS.sleep); MUS.sleep = null; musRefresh();
+}
+function musStep(dir) {
+  const list = STATIONS, i = Math.max(0, list.findIndex(x => MUS.st && x.id === MUS.st.id));
+  musPlay(list[(i + dir + list.length) % list.length]);
+}
+function musRefresh() {
+  drawStatus();
+  if (S.app === "muzyka") musDraw();
+  const mini = $("#homeMini"); if (mini) mini.innerHTML = musMiniHtml(), musBindMini(mini);
+}
+function musMiniHtml() {
+  if (!MUS.st) return "";
+  return `<div class="mus-mini"><div class="mus-mi" style="background:${MUS.st.color}">${MUS.st.icon}</div><div class="grow" data-open-mus><b>${esc(MUS.st.name)}</b><small>${MUS.state === "load" ? "Łączenie…" : "● Na żywo"}</small></div>
+    <button class="ibtn" data-mus-stop>⏹</button></div>`;
+}
+function musBindMini(el) {
+  const o = el.querySelector("[data-open-mus]"); if (o) o.onclick = () => openApp("muzyka");
+  const b = el.querySelector("[data-mus-stop]"); if (b) b.onclick = e => { e.stopPropagation(); musStop(); };
+}
+function appMuzyka() { appShell("Muzyka", {cls: "mus", titleHtml: `<span class="mus-logo">🎵 Muzyka</span>`}); musDraw(); }
+function musDraw() {
+  const body = $("#body"); if (!body) return;
+  const st = MUS.st, keep = body.scrollTop;
+  const row = x => `<button class="mus-row ${st && st.id === x.id ? "on" : ""}" data-st="${x.id}"><div class="mus-ic" style="background:${x.color}">${x.icon}</div>
+    <div class="grow"><b>${esc(x.name)}</b><small>${esc(x.tag)}</small></div>${st && st.id === x.id ? `<span class="mus-eq ${MUS.state === "play" ? "go" : ""}"><i></i><i></i><i></i></span>` : ""}
+    <span class="mus-fav ${musFav.includes(x.id) ? "on" : ""}" data-fav="${x.id}">${musFav.includes(x.id) ? "★" : "☆"}</span></button>`;
+  const favs = STATIONS.filter(x => musFav.includes(x.id));
+  body.innerHTML = `<div class="mus-now" style="--c:${st ? st.color : "#2a2f3a"}">
+      <div class="mus-art">${st ? st.icon : "🎵"}</div>
+      <div class="mus-tt"><b>${st ? esc(st.name) : "Wybierz stację"}</b><small>${st ? (MUS.state === "load" ? "Łączenie ze stacją…" : "● NA ŻYWO · " + esc(st.tag)) : "Prawdziwe radio z Krakowa i z Polski"}</small></div>
+      <div class="mus-ctl"><button data-step="-1">⏮</button><button class="mus-pp" id="musPP">${st ? "⏹" : "▶"}</button><button data-step="1">⏭</button></div>
+      <div class="mus-vol"><span>🔈</span><input type="range" min="0" max="100" id="musVol" value="${S.settings.volume ?? 70}"><span>🔊</span></div>
+      <div class="mus-sleep">${[0, 15, 30, 60].map(m => `<button data-sleep="${m}" class="${(MUS.sleep ? Math.round((MUS.sleepAt - Date.now()) / 60000) : 0) && m && Math.abs(Math.round((MUS.sleepAt - Date.now()) / 60000) - m) < 1 ? "on" : ""}">${m ? m + " min" : "😴 Wyłącznik"}</button>`).join("")}</div>
+    </div>
+    ${favs.length ? `<div class="lbl">⭐ Ulubione</div><div class="card mus-list">${favs.map(row).join("")}</div>` : ""}
+    <div class="lbl">🐉 Kraków</div><div class="card mus-list">${STATIONS.filter(x => x.krk).map(row).join("")}</div>
+    <div class="lbl">🇵🇱 Polska</div><div class="card mus-list">${STATIONS.filter(x => !x.krk).map(row).join("")}</div>
+    <p class="hint" style="text-align:center">Radio gra dalej, gdy wyjdziesz z aplikacji. Prawdziwe stacje na żywo z internetu.</p>`;
+  body.scrollTop = keep;
+  $$("[data-st]", body).forEach(b => b.onclick = e => {
+    if (e.target.closest("[data-fav]")) return;
+    const x = STATIONS.find(y => y.id === b.dataset.st);
+    if (MUS.st && MUS.st.id === x.id) musStop(); else musPlay(x);
+  });
+  $$("[data-fav]", body).forEach(b => b.onclick = e => {
+    e.stopPropagation(); const id = b.dataset.fav;
+    musFav = musFav.includes(id) ? musFav.filter(f => f !== id) : [...musFav, id];
+    localStorage.setItem("krp_mus_fav", JSON.stringify(musFav)); musDraw();
+  });
+  $("#musPP").onclick = () => {
+    if (MUS.st) return musStop();
+    const last = STATIONS.find(x => x.id === localStorage.getItem("krp_mus_last")) || STATIONS[0];
+    musPlay(last);
+  };
+  $$("[data-step]", body).forEach(b => b.onclick = () => musStep(+b.dataset.step));
+  let vt;
+  $("#musVol").oninput = e => { S.settings.volume = +e.target.value; if (MUS.audio) MUS.audio.volume = musVolume(); clearTimeout(vt); vt = setTimeout(() => saveSettings({volume: S.settings.volume}), 500); };
+  $$("[data-sleep]", body).forEach(b => b.onclick = () => {
+    clearTimeout(MUS.sleep); MUS.sleep = null;
+    const m = +b.dataset.sleep;
+    if (m) { MUS.sleepAt = Date.now() + m * 60000; MUS.sleep = setTimeout(() => { musStop(); toast("Muzyka", "Wyłącznik czasowy zatrzymał radio. Dobranoc! 😴", "🎵", "#8a1fd1"); }, m * 60000); toast("Muzyka", `Radio wyłączy się za ${m} min.`, "😴", "#8a1fd1"); }
+    musDraw();
+  });
+}
+
 const APPS_FN = {
-  bank: appBank, urban: () => appUrban(), krakbet: () => appKrakbet(), telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
+  bank: appBank, muzyka: appMuzyka, urban: () => appUrban(), krakbet: () => appKrakbet(), telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
   aparat: appAparat, galeria: appGaleria, mapa: appMapa, "112": app112, ustawienia: appUstawienia,
   golab: () => window.KRKGames.golab(appShell("Gołąb Hop", {bg: "#000"})), golebie: () => window.KRKGames.golebie(appShell("Wściekłe Gołębie", {bg: "#000"})),
   snake: () => window.KRKGames.snake(appShell("Snake", {bg: "#000"})), saper: () => window.KRKGames.saper(appShell("Saper", {bg: "#11151c"})),
