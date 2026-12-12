@@ -1794,6 +1794,7 @@ async function appKrakbet(tab) {
       + (d.done.length ? `<div class="lbl">Ostatnie wyniki</div><div class="card kb-res">${d.done.map(m => `<div><span>${esc(m.team_a)}</span><b>${m.score_a ?? "-"} : ${m.score_b ?? "-"}</b><span>${esc(m.team_b)}</span></div>`).join("")}</div>` : "")
       || `<div class="empty"><b>⚽</b>Na razie nie ma meczów.<br>Bukmacher doda je na Discordzie (!dodajmecz) albo włączy automatyczne mecze.</div>`;
     $$("[data-pick]", box).forEach(b => b.onclick = () => kbSlip(d.matches.find(m => m.id === +b.dataset.mid), b.dataset.pick));
+    $$("[data-watch]", box).forEach(b => b.onclick = () => kbWatch(+b.dataset.watch));
   } else if (betTab === "kupony") {
     const st = d.stats;
     box.innerHTML = `<div class="kb-stats"><div><b>${st.won}</b><span>trafione</span></div><div><b>${st.lost}</b><span>nietrafione</span></div>
@@ -1824,8 +1825,383 @@ function kbMatch(m) {
   return `<div class="card kb-m"><div class="kb-mh"><span>${esc(m.league || "Mecz")} · #${m.id}</span><span>${head}</span></div>
     <div class="kb-teams"><b>${esc(m.team_a)}</b><span>vs</span><b>${esc(m.team_b)}</b></div>
     <div class="kb-odds">${btn("1", "1")}${btn("X", "X")}${btn("2", "2")}</div>
+    ${m.auto && m.kickoff && m.status !== "done" ? `<button class="kb-watch ${m.live ? "on" : ""}" data-watch="${m.id}">${m.live ? "📺 OGLĄDAJ NA ŻYWO" : "📺 Transmisja " + esc(m.when)}</button>` : ""}
     <div class="kb-mf">${m.mine ? `🎟️ Twój kupon: <b>${m.mine.pick}</b> · ${zl(m.mine.amount)} → ${zl(Math.floor(m.mine.amount * m.mine.odd / 100))}` : `${m.count} kuponów · pula ${zl(m.pool_total)}`}</div></div>`;
 }
+/* ---------- KrakBet TV: mecz 2D na żywo ---------- */
+// Przebieg meczu (gole, okazje, kartki) przychodzi z serwera – wszyscy widzą to samo.
+// Bieganie i podania między zdarzeniami to animacja w telefonie.
+const TVF = [[4, 34], [19, 10], [17, 26], [17, 42], [19, 58], [36, 12], [34, 28], [34, 40], [36, 56], [48, 25], [48, 43]];
+const TV_SKIN = ["#f1c7a3", "#e0ac83", "#c68a62", "#8d5a3b", "#5c3a24", "#f6d5b8"];
+const TV_HAIR = ["#2b1d14", "#4a3020", "#d9b26a", "#111", "#7a4a26", "#a33"];
+let TV = null;
+function tvStop() { if (TV) { cancelAnimationFrame(TV.raf); clearInterval(TV.poll); TV = null; } }
+async function kbWatch(id) {
+  tvStop();
+  const body = appShell("KrakBet TV", {cls: "kb kbtv", titleHtml: `<span class="kb-logo">📺 Krak<b>Bet</b> TV</span>`, onBack: () => { tvStop(); appKrakbet("mecze"); }});
+  S.cleanup = tvStop;
+  body.innerHTML = `<div class="empty"><div class="spin"></div></div>`;
+  let d;
+  try { d = (await api(`/api/zaklady/${id}/live`)).live; } catch (e) { body.innerHTML = `<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`; return; }
+  if (S.app !== "krakbet") return;
+  const [A, B] = d.teams;
+  if (!d.available) {
+    body.innerHTML = `<div class="empty"><b>📺</b>Ten mecz dodał bukmacher – nie ma transmisji.<br>Wynik wpisze ręcznie.</div>`;
+    return;
+  }
+  body.innerHTML = `<div class="tv">
+      <div class="tv-sb"><div class="tv-tm"><i style="background:${A.shirt}"></i><b>${esc(A.name)}</b></div>
+        <div class="tv-mid"><b id="tvScore">0 : 0</b><span id="tvClock">--:--</span></div>
+        <div class="tv-tm r"><b>${esc(B.name)}</b><i style="background:${B.shirt}"></i></div></div>
+      <div class="tv-wrap"><canvas id="tvC"></canvas><div class="tv-ov" id="tvOv"></div><div class="tv-live" id="tvLive"></div></div>
+      <div class="tv-stats" id="tvSt"></div>
+      <div class="lbl">📣 Relacja na żywo</div><div class="card tv-feed" id="tvFeed"></div></div>`;
+  TV = tvCreate(d);
+  const known = new Set();
+  const key = e => `${e.t}:${e.kind}:${e.side || ""}:${e.player || ""}`;
+  for (const e of d.events) { known.add(key(e)); tvApplyInstant(e); }
+  if (d.phase === "end") tvMsg("KONIEC MECZU", `${A.name} ${TV.score[0]} : ${TV.score[1]} ${B.name}`, 0);
+  else if (d.phase === "live" && TV.score.join() !== "0,0") tvKickoff(TV.lastGoal === "a" ? "b" : "a");
+  tvFeedRender(); tvStatsRender();
+  TV.poll = setInterval(async () => {
+    if (!TV || !$("#tvC")) return tvStop();
+    try {
+      const n = (await api(`/api/zaklady/${id}/live`)).live;
+      if (!TV) return;
+      TV.off = n.now - Date.now() / 1000; TV.phase = n.phase;
+      const fresh = n.events.filter(e => !known.has(key(e)));
+      fresh.forEach(e => known.add(key(e)));
+      // po powrocie do karty (zaległe zdarzenia) animujemy tylko ostatnie, resztę dopisujemy od razu
+      fresh.slice(0, Math.max(0, fresh.length - 2)).forEach(tvApplyInstant);
+      fresh.slice(-2).forEach(e => TV.queue.push(e));
+      tvFeedRender(); tvStatsRender();
+    } catch {}
+  }, 2500);
+  const loop = ts => {
+    if (!TV || !$("#tvC")) return tvStop();
+    const dt = Math.min(.05, (ts - (TV.last || ts)) / 1000); TV.last = ts;
+    tvUpdate(dt); tvDraw();
+    TV.raf = requestAnimationFrame(loop);
+  };
+  TV.raf = requestAnimationFrame(loop);
+}
+function tvCreate(d) {
+  const st = {d, off: d.now - Date.now() / 1000, phase: d.phase, score: [0, 0], played: [], queue: [], scene: null,
+    players: [], ball: {x: 52.5, y: 34, z: 0, fly: null}, owner: null, pos: "a", hold: 1, possT: {a: 40, b: 40}, freeze: 0};
+  for (const side of ["a", "b"]) {
+    const team = d.teams[side === "a" ? 0 : 1];
+    TVF.forEach(([x, y], i) => {
+      const hx = side === "a" ? x : 105 - x, hy = side === "a" ? y : 68 - y;
+      const h = (team.squad[i].number * 7 + i * 13 + (side === "a" ? 3 : 11));
+      st.players.push({side, i, gk: i === 0, hx, hy, x: hx, y: hy, run: Math.random() * 6, off: false,
+        name: team.squad[i].name, num: team.squad[i].number, skin: TV_SKIN[h % TV_SKIN.length], hair: TV_HAIR[(h >> 2) % TV_HAIR.length],
+        shirt: i === 0 ? (side === "a" ? "#ffb300" : "#22c55e") : team.shirt, shorts: i === 0 ? "#222" : team.shorts, numc: team.num});
+    });
+  }
+  st.owner = st.players.find(p => p.side === "a" && p.i === 10);
+  return st;
+}
+const tvDir = side => side === "a" ? 1 : -1;
+const tvTeam = side => TV.players.filter(p => p.side === side && !p.off);
+function tvNearest(list, x, y) { let b = null, bd = 1e9; for (const p of list) { const q = (p.x - x) ** 2 + (p.y - y) ** 2; if (q < bd) { bd = q; b = p; } } return b; }
+function tvKickoff(side) {
+  for (const p of TV.players) {
+    const own = p.side === "a" ? Math.min(p.hx, 50) : Math.max(p.hx, 55);
+    p.x = own; p.y = p.hy;
+  }
+  const taker = tvTeam(side).find(p => p.i === 9) || tvTeam(side)[1];
+  taker.x = 52.5 - tvDir(side) * .8; taker.y = 34;
+  TV.ball = {x: 52.5, y: 34, z: 0, fly: null}; TV.owner = taker; TV.pos = side; TV.hold = 1.2;
+}
+function tvApplyInstant(e) {
+  if (e.kind === "goal") { TV.score[e.side === "a" ? 0 : 1]++; TV.lastGoal = e.side; }
+  if (e.kind === "red") { const p = TV.players.find(q => q.side === e.side && q.name === e.player); if (p) p.off = true; }
+  TV.played.push(e);
+}
+function tvPass(from, to, speed = 24, z = 0) {
+  const b = TV.ball, dist = Math.hypot(to.x - b.x, to.y - b.y);
+  b.fly = {sx: b.x, sy: b.y, tx: to.x, ty: to.y, t: 0, dur: Math.max(.25, dist / speed), h: z, to: to.p || null, then: to.then || null};
+  TV.owner = null;
+}
+function tvMsg(big, small, ms = 2600, cls = "") {
+  const o = $("#tvOv"); if (!o) return;
+  o.className = "tv-ov show " + cls; o.innerHTML = `<b>${big}</b>${small ? `<span>${esc(small)}</span>` : ""}`;
+  clearTimeout(o._t); if (ms) o._t = setTimeout(() => o.className = "tv-ov", ms);
+}
+function tvStartScene(e) {
+  const dir = tvDir(e.side || "a"), team = e.side ? tvTeam(e.side) : [];
+  const scorer = team.find(p => p.name === e.player) || team[team.length - 1];
+  const sc = TV.scene = {e, t: 0, stage: "build", scorer};
+  if (e.kind === "start") { tvKickoff("a"); whistle(); tvMsg("START!", "Sędzia rozpoczyna mecz", 1800); TV.played.push(e); tvFeedRender(); TV.scene = null; return; }
+  if (e.kind === "half") { whistle(); tvMsg("PRZERWA", "Koniec pierwszej połowy", 2600); TV.played.push(e); tvFeedRender(); sc.stage = "pause"; sc.after = () => tvKickoff("b"); sc.wait = 2.6; return; }
+  if (e.kind === "end") { whistle(); setTimeout(whistle, 350); setTimeout(whistle, 700); TV.played.push(e); tvFeedRender();
+    const [A, B] = TV.d.teams; tvMsg("KONIEC MECZU", `${A.name} ${TV.score[0]} : ${TV.score[1]} ${B.name}`, 0); TV.freeze = 1e9; TV.scene = null; return; }
+  if (e.kind === "yellow" || e.kind === "red") {
+    TV.played.push(e); tvFeedRender(); tvStatsRender(); whistle();
+    tvMsg(e.kind === "red" ? "🟥 CZERWONA KARTKA" : "🟨 ŻÓŁTA KARTKA", `${e.player} (${TV.d.teams[e.side === "a" ? 0 : 1].name})`, 2200, e.kind);
+    sc.stage = "pause"; sc.wait = 2.2;
+    sc.after = () => { if (e.kind === "red") { const p = TV.players.find(q => q.side === e.side && q.name === e.player); if (p) { p.off = true; if (TV.owner === p) TV.owner = null; } } };
+    return;
+  }
+  if (e.kind === "corner") {
+    const cy = Math.random() < .5 ? .6 : 67.4, cx = dir > 0 ? 104.4 : .6;
+    const taker = tvNearest(team.filter(p => !p.gk), cx, cy);
+    TV.owner = null; TV.ball = {x: cx, y: cy, z: 0, fly: null}; taker.x = cx + (dir > 0 ? .8 : -.8); taker.y = cy;
+    TV.played.push(e); tvFeedRender(); tvStatsRender(); tvMsg("🚩 RZUT ROŻNY", TV.d.teams[e.side === "a" ? 0 : 1].name, 1600);
+    sc.stage = "corner"; sc.taker = taker; sc.wait = 1.4; return;
+  }
+  // akcja zakończona strzałem: gol / obok / obrona / słupek
+  if (e.how === "karny") {
+    const spot = {x: dir > 0 ? 94 : 11, y: 34};
+    TV.owner = scorer; scorer.x = spot.x - dir * 1.2; scorer.y = 34; TV.ball = {x: spot.x, y: 34, z: 0, fly: null}; TV.pos = e.side;
+    tvMsg("RZUT KARNY!", e.player, 1800); sc.stage = "aim"; sc.wait = 2; return;
+  }
+  TV.pos = e.side;
+  const carrier = TV.owner && TV.owner.side === e.side ? TV.owner : tvNearest(team.filter(p => !p.gk), TV.ball.x, TV.ball.y);
+  if (carrier !== scorer) { TV.ball.x = carrier.x + dir * .7; TV.ball.y = carrier.y; sc.spot = {x: (dir > 0 ? 87 : 18) + (Math.random() * 6 - 3), y: 34 + (Math.random() * 18 - 9)};
+    tvPass(carrier, {x: sc.spot.x, y: sc.spot.y, p: scorer}, 26, 1.2); }
+  else TV.owner = scorer;
+  sc.stage = "run"; sc.wait = 4;
+}
+function tvShoot(sc) {
+  const e = sc.e, dir = tvDir(e.side), gx = dir > 0 ? 105 : 0;
+  const keeper = TV.players.find(p => p.side !== e.side && p.gk);
+  let target;
+  if (e.kind === "goal") target = {x: gx + dir * 1.6, y: 34 + (Math.random() < .5 ? -1 : 1) * (1.2 + Math.random() * 2.2)};
+  else if (e.kind === "save") target = {x: keeper.x, y: keeper.y + (Math.random() * 2 - 1)};
+  else if (e.kind === "post") target = {x: gx, y: Math.random() < .5 ? 30.34 : 37.66};
+  else target = {x: gx + dir * 2.5, y: Math.random() < .5 ? 27 - Math.random() * 3 : 41 + Math.random() * 3};
+  sc.stage = "shot"; sc.keeper = keeper; sc.target = target;
+  tvPass(TV.owner || sc.scorer, {x: target.x, y: target.y}, 34, e.kind === "miss" ? 2.2 : 1);
+  sfx && tone([180, 120], .06, "square");
+}
+function tvSceneUpdate(dt) {
+  const sc = TV.scene, e = sc.e; sc.t += dt;
+  if (sc.stage === "pause") { if ((sc.wait -= dt) <= 0) { sc.after && sc.after(); TV.scene = null; } return; }
+  if (sc.stage === "corner") { if ((sc.wait -= dt) <= 0) { const dir = tvDir(e.side); tvPass(sc.taker, {x: dir > 0 ? 95 : 10, y: 34 + (Math.random() * 10 - 5)}, 22, 3); sc.stage = "pause"; sc.wait = 1.2; sc.after = null; } return; }
+  if (sc.stage === "aim") { if ((sc.wait -= dt) <= 0) { TV.owner = sc.scorer; tvShoot(sc); } return; }
+  if (sc.stage === "run") {
+    sc.wait -= dt;
+    if (TV.owner === sc.scorer) { sc.aim = (sc.aim || .35) - dt; if (sc.aim <= 0) tvShoot(sc); }
+    else if (!TV.ball.fly && sc.wait <= 0) { TV.owner = sc.scorer; TV.ball.x = sc.scorer.x; TV.ball.y = sc.scorer.y; tvShoot(sc); }
+    return;
+  }
+  if (sc.stage === "shot" && !TV.ball.fly) {
+    const team = TV.d.teams[e.side === "a" ? 0 : 1];
+    TV.played.push(e);
+    if (e.kind === "goal") {
+      TV.score[e.side === "a" ? 0 : 1]++; TV.lastGoal = e.side;
+      $("#tvScore").textContent = `${TV.score[0]} : ${TV.score[1]}`; $("#tvScore").classList.add("pop"); setTimeout(() => $("#tvScore") && $("#tvScore").classList.remove("pop"), 1200);
+      tvMsg("GOOOL! ⚽", `${e.player} · ${team.name}${e.how === "karny" ? " (karny)" : ""}`, 3400, "goal");
+      tone([523, 659, 784, 1046, 1318], .13); if (navigator.vibrate) navigator.vibrate([80, 60, 160]);
+      sc.stage = "celebrate"; sc.wait = 3.6;
+    } else {
+      const txt = {save: ["🧤 OBRONA!", "Bramkarz zatrzymuje strzał"], post: ["🥅 SŁUPEK!", e.player], miss: ["😱 OBOK!", `Pudło – ${e.player}`]}[e.kind];
+      tvMsg(txt[0], txt[1], 1800);
+      if (e.kind === "save") { TV.owner = sc.keeper; TV.pos = sc.keeper.side; TV.hold = 1.4; }
+      if (e.kind === "post") { const dir = tvDir(e.side); TV.ball.x -= dir * 1; tvPass(null, {x: TV.ball.x - dir * 9, y: 34 + (Math.random() * 16 - 8)}, 16, .5); }
+      if (e.kind === "miss") { const k = TV.players.find(p => p.side !== e.side && p.gk); TV.ball = {x: k.hx + tvDir(k.side) * 2, y: 34, z: 0, fly: null}; k.x = TV.ball.x - tvDir(k.side) * .7; k.y = 34; TV.owner = k; TV.pos = k.side; TV.hold = 1.6; }
+      sc.stage = "pause"; sc.wait = 1; sc.after = null;
+    }
+    tvFeedRender(); tvStatsRender();
+    return;
+  }
+  if (sc.stage === "celebrate") {
+    for (const p of tvTeam(e.side)) if (!p.gk) { p.tx = sc.scorer.x + Math.cos(p.i) * 2.2; p.ty = sc.scorer.y + Math.sin(p.i) * 2.2; }
+    sc.scorer.tx = e.side === "a" ? 101 : 4; sc.scorer.ty = sc.scorer.y < 34 ? 6 : 62;
+    if ((sc.wait -= dt) <= 0) { tvKickoff(e.side === "a" ? "b" : "a"); TV.scene = null; }
+  }
+}
+function tvUpdate(dt) {
+  if (!TV) return;
+  const nowS = Date.now() / 1000 + TV.off, el = nowS - TV.d.kickoff;
+  // zegar
+  const clk = $("#tvClock"), live = $("#tvLive");
+  if (clk) {
+    if (el < 0) { const r = Math.ceil(-el); clk.textContent = `start za ${Math.floor(r / 60)}:${String(r % 60).padStart(2, "0")}`; live.textContent = "PRZED MECZEM"; live.className = "tv-live pre"; }
+    else if (TV.phase === "end" || el >= TV.d.length) { clk.textContent = "90:00"; live.textContent = "KONIEC"; live.className = "tv-live end"; }
+    else { const ms = Math.floor(el / TV.d.length * 5400); clk.textContent = `${String(Math.floor(ms / 60)).padStart(2, "0")}:${String(ms % 60).padStart(2, "0")}`; live.textContent = "● NA ŻYWO"; live.className = "tv-live"; }
+  }
+  if (!TV.scene && TV.queue.length && TV.freeze < 1e8) tvStartScene(TV.queue.shift());
+  if (TV.scene) tvSceneUpdate(dt);
+  if (!TV) return;
+  const idle = el < 0 || TV.freeze > 1e8;
+  const b = TV.ball;
+  // lot piłki
+  if (b.fly) {
+    const f = b.fly; f.t += dt / f.dur;
+    const k = Math.min(1, f.t);
+    b.x = f.sx + (f.tx - f.sx) * k; b.y = f.sy + (f.ty - f.sy) * k; b.z = Math.sin(Math.PI * k) * f.h;
+    if (k >= 1) { b.fly = null; b.z = 0; if (f.to && !f.to.off) { TV.owner = f.to; TV.pos = f.to.side; TV.hold = .5 + Math.random(); } }
+  }
+  if (!idle) TV.possT[TV.pos] += dt;
+  const sc = TV.scene, scening = !!sc;
+  const owner = TV.owner;
+  // zawodnik z piłką prowadzi ją w stronę bramki rywala
+  if (owner && !b.fly && !idle) {
+    const dir = tvDir(owner.side);
+    if (!scening) {
+      owner.tx = owner.x + dir * 4; owner.ty = owner.y + Math.sin(TV.last / 700 + owner.i) * 2;
+      if ((dir > 0 && owner.x > 84) || (dir < 0 && owner.x < 21)) TV.hold = Math.min(TV.hold, .1);
+      TV.hold -= dt;
+      if (TV.hold <= 0) {
+        const mates = tvTeam(owner.side).filter(p => p !== owner && !p.gk);
+        let pick = mates[0], best = -1e9;
+        for (const m of mates) {
+          let w = Math.random() * 14 + Math.max(-8, Math.min(12, dir * (m.x - owner.x))) - Math.hypot(m.x - owner.x, m.y - owner.y) * .15;
+          if ((dir > 0 && m.x > 86) || (dir < 0 && m.x < 19)) w -= 20;
+          if (w > best) { best = w; pick = m; }
+        }
+        const opp = tvTeam(owner.side === "a" ? "b" : "a").filter(p => !p.gk);
+        const lead = {x: pick.x + dir * 2, y: pick.y};
+        if (Math.random() < .17) { const thief = tvNearest(opp, (lead.x + owner.x) / 2, (lead.y + owner.y) / 2); tvPass(owner, {x: thief.x, y: thief.y, p: thief}, 22); }
+        else tvPass(owner, {x: lead.x, y: lead.y, p: pick}, 22, Math.hypot(lead.x - owner.x, lead.y - owner.y) > 25 ? 3 : 0);
+      }
+    } else if (sc.stage === "run" && owner === sc.scorer) { owner.tx = owner.x + dir * 3; owner.ty = owner.y + (34 - owner.y) * .2; }
+    else if (owner.gk) { owner.tx = owner.x; owner.ty = owner.y; TV.hold -= dt; if (TV.hold <= 0 && !scening) { const m = tvTeam(owner.side).filter(p => !p.gk && p.i >= 5); const t = m[Math.floor(Math.random() * m.length)]; tvPass(owner, {x: t.x, y: t.y, p: t}, 28, 6); } }
+    if (TV.owner === owner) { b.x = owner.x + dir * .75; b.y = owner.y + .2; }
+  }
+  // luźna piłka: najbliżsi biegną, pierwszy ją przejmuje
+  if (!TV.owner && !b.fly && !idle && !(sc && ["shot", "celebrate", "corner"].includes(sc.stage))) {
+    const p = tvNearest(TV.players.filter(q => !q.off), b.x, b.y);
+    if (Math.hypot(p.x - b.x, p.y - b.y) < 1.3) { TV.owner = p; TV.pos = p.side; TV.hold = .6 + Math.random(); }
+  }
+  // odbiór piłki przy pressingu
+  if (TV.owner && !scening && !idle && !TV.owner.gk) {
+    const opp = tvNearest(tvTeam(TV.owner.side === "a" ? "b" : "a"), TV.owner.x, TV.owner.y);
+    if (opp && Math.hypot(opp.x - TV.owner.x, opp.y - TV.owner.y) < 1.4 && Math.random() < dt * .8) { TV.owner = opp; TV.pos = opp.side; TV.hold = .5 + Math.random() * .6; }
+  }
+  // ruch wszystkich zawodników
+  const chasers = new Set();
+  if (!idle && (!TV.owner || TV.owner.side !== "a")) { const c = tvNearest(tvTeam("a").filter(p => !p.gk), b.x, b.y); c && chasers.add(c); }
+  if (!idle && (!TV.owner || TV.owner.side !== "b")) { const c = tvNearest(tvTeam("b").filter(p => !p.gk), b.x, b.y); c && chasers.add(c); }
+  for (const p of TV.players) {
+    if (p.off) { p.tx = p.x; p.ty = -6; }
+    else if (sc && sc.stage === "celebrate" && p.tx !== undefined && p.side === sc.e.side && !p.gk) { /* cel ustawiony w scenie */ }
+    else if (p === TV.owner) { if (p.tx === undefined) { p.tx = p.x; p.ty = p.y; } }
+    else if (sc && sc.stage === "run" && p === sc.scorer && sc.spot) { p.tx = sc.spot.x; p.ty = sc.spot.y; }
+    else if (sc && sc.stage === "shot" && p === sc.keeper) { p.tx = sc.target.x - tvDir(p.side) * -.5; p.ty = Math.max(30.5, Math.min(37.5, sc.target.y)); }
+    else if (idle) { p.tx = p.x + Math.sin(TV.last / 900 + p.i) * .02; p.ty = p.y; }
+    else if (chasers.has(p)) { p.tx = b.fly ? b.fly.tx : b.x; p.ty = b.fly ? b.fly.ty : b.y; }
+    else if (p.gk) { p.tx = p.hx + tvDir(p.side) * Math.max(0, Math.min(4, (tvDir(p.side) > 0 ? 40 - b.x : b.x - 65) / 8)); p.ty = 34 + Math.max(-3.5, Math.min(3.5, (b.y - 34) * .2)); }
+    else {
+      const has = TV.pos === p.side, dir = tvDir(p.side);
+      p.tx = p.hx + (b.x - 52.5) * .55 + (has ? dir * 7 : -dir * 3);
+      p.ty = p.hy + (b.y - 34) * .28 + Math.sin(TV.last / 1300 + p.i * 2) * 1.5;
+      p.tx = Math.max(2, Math.min(103, p.tx)); p.ty = Math.max(2, Math.min(66, p.ty));
+    }
+    const sp = (p === TV.owner ? 6.5 : chasers.has(p) ? 8.5 : sc && sc.stage === "celebrate" ? 9 : 6.8) * (idle ? 0 : 1);
+    const dx = p.tx - p.x, dy = p.ty - p.y, dist = Math.hypot(dx, dy);
+    if (dist > .05) { const m = Math.min(dist, sp * dt); p.x += dx / dist * m; p.y += dy / dist * m; p.run += m * 1.6; p.face = dx >= 0 ? 1 : -1; }
+    if (p === TV.owner) p.tx = undefined;
+  }
+  if (sc && sc.stage === "celebrate") for (const p of TV.players) if (p.side === sc.e.side) p.tx = undefined;
+}
+function tvDraw() {
+  const cv = $("#tvC"); if (!cv) return;
+  const W = 113, H = 76, cw = cv.clientWidth, ch = Math.round(cw * H / W), dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(cw * dpr)) { cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr); cv.style.height = ch + "px"; }
+  // kamera jak w telewizji: przybliżenie i jazda za piłką
+  const Z = 1.7, vw = W / Z, vh = H / Z, b0 = TV.ball;
+  TV.cam = TV.cam || {x: b0.x + 4, y: b0.y + 4};
+  const tx = Math.max(vw / 2, Math.min(W - vw / 2, (b0.fly ? (b0.x + b0.fly.tx) / 2 : b0.x) + 4));
+  const ty = Math.max(vh / 2, Math.min(H - vh / 2, b0.y + 4));
+  TV.cam.x += (tx - TV.cam.x) * .06; TV.cam.y += (ty - TV.cam.y) * .06;
+  const c = cv.getContext("2d"), k = cv.width / vw, ox = TV.cam.x - vw / 2, oy = TV.cam.y - vh / 2;
+  const X = x => (x + 4 - ox) * k, Y = y => (y + 4 - oy) * k;
+  // murawa w pasy
+  c.fillStyle = "#256f31"; c.fillRect(0, 0, cv.width, cv.height);
+  for (let i = 0; i < 12; i++) { c.fillStyle = i % 2 ? "#2f8a3c" : "#2a7f37"; c.fillRect(X(i * 105 / 12), Y(0), 105 / 12 * k + 1, 68 * k); }
+  c.strokeStyle = "rgba(255,255,255,.85)"; c.lineWidth = Math.max(1, k * .18);
+  c.strokeRect(X(0), Y(0), 105 * k, 68 * k);
+  c.beginPath(); c.moveTo(X(52.5), Y(0)); c.lineTo(X(52.5), Y(68)); c.stroke();
+  c.beginPath(); c.arc(X(52.5), Y(34), 9.15 * k, 0, 7); c.stroke();
+  for (const [gx, d] of [[0, 1], [105, -1]]) {
+    c.strokeRect(X(gx === 0 ? 0 : 105 - 16.5), Y(13.85), 16.5 * k, 40.3 * k);
+    c.strokeRect(X(gx === 0 ? 0 : 105 - 5.5), Y(24.85), 5.5 * k, 18.3 * k);
+    c.beginPath(); c.arc(X(gx + d * 11), Y(34), .35 * k, 0, 7); c.fillStyle = "#fff"; c.fill();
+    c.beginPath(); c.arc(X(gx + d * 11), Y(34), 9.15 * k, d > 0 ? -.93 : Math.PI - .93, d > 0 ? .93 : Math.PI + .93); c.stroke();
+    // bramka z siatką
+    const bx = gx === 0 ? X(-2.4) : X(105), bw = 2.4 * k;
+    c.fillStyle = "rgba(255,255,255,.18)"; c.fillRect(bx, Y(30.34), bw, 7.32 * k);
+    c.save(); c.strokeStyle = "rgba(255,255,255,.35)"; c.lineWidth = 1;
+    for (let i = 1; i < 6; i++) { c.beginPath(); c.moveTo(bx, Y(30.34 + i * 1.22)); c.lineTo(bx + bw, Y(30.34 + i * 1.22)); c.stroke(); }
+    c.restore(); c.strokeRect(bx, Y(30.34), bw, 7.32 * k);
+  }
+  c.beginPath(); c.arc(X(52.5), Y(34), .35 * k, 0, 7); c.fillStyle = "#fff"; c.fill();
+  // zawodnicy (od góry do dołu – głębia)
+  const u = k * .82;
+  const list = TV.players.filter(p => p.y > -5).sort((a, b) => a.y - b.y);
+  const b = TV.ball;
+  let ballDrawn = false;
+  const drawBall = () => {
+    c.fillStyle = "rgba(0,0,0,.3)"; c.beginPath(); c.ellipse(X(b.x), Y(b.y), .6 * u, .3 * u, 0, 0, 7); c.fill();
+    const by = Y(b.y) - b.z * k * .9 - .5 * u;
+    c.fillStyle = "#fff"; c.beginPath(); c.arc(X(b.x), by, .55 * u, 0, 7); c.fill();
+    c.fillStyle = "#222"; c.beginPath(); c.arc(X(b.x) + .1 * u, by - .05 * u, .2 * u, 0, 7); c.fill();
+  };
+  for (const p of list) {
+    if (!ballDrawn && b.y < p.y) { drawBall(); ballDrawn = true; }
+    const px = X(p.x), py = Y(p.y), sw = Math.sin(p.run) * .55 * u;
+    c.fillStyle = "rgba(0,0,0,.28)"; c.beginPath(); c.ellipse(px, py, 1.1 * u, .4 * u, 0, 0, 7); c.fill();
+    c.lineCap = "round";
+    c.strokeStyle = p.skin; c.lineWidth = .42 * u;   // nogi
+    c.beginPath(); c.moveTo(px - .3 * u, py - 1.7 * u); c.lineTo(px - .3 * u + sw, py - .1 * u); c.stroke();
+    c.beginPath(); c.moveTo(px + .3 * u, py - 1.7 * u); c.lineTo(px + .3 * u - sw, py - .1 * u); c.stroke();
+    c.fillStyle = p.shorts; c.fillRect(px - .62 * u, py - 2.3 * u, 1.24 * u, .75 * u);                // spodenki
+    c.strokeStyle = p.skin; c.lineWidth = .32 * u;                                                     // ręce
+    c.beginPath(); c.moveTo(px - .7 * u, py - 3.4 * u); c.lineTo(px - .85 * u - sw * .6, py - 2.2 * u); c.stroke();
+    c.beginPath(); c.moveTo(px + .7 * u, py - 3.4 * u); c.lineTo(px + .85 * u + sw * .6, py - 2.2 * u); c.stroke();
+    c.fillStyle = p.shirt; c.strokeStyle = "rgba(0,0,0,.45)"; c.lineWidth = Math.max(1, .12 * u);   // koszulka
+    c.beginPath(); c.roundRect ? c.roundRect(px - .75 * u, py - 3.8 * u, 1.5 * u, 1.65 * u, .35 * u) : c.rect(px - .75 * u, py - 3.8 * u, 1.5 * u, 1.65 * u); c.fill(); c.stroke();
+    if (u > 2.6) { c.fillStyle = p.numc; c.font = `800 ${Math.round(.95 * u)}px system-ui`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(p.num, px, py - 2.95 * u); }
+    c.fillStyle = p.skin; c.beginPath(); c.arc(px, py - 4.45 * u, .62 * u, 0, 7); c.fill();          // głowa
+    c.fillStyle = p.hair; c.beginPath(); c.arc(px, py - 4.6 * u, .62 * u, Math.PI * 1.05, Math.PI * 1.95); c.fill();
+    if (p === TV.owner) {
+      c.fillStyle = "#fff"; c.beginPath(); c.moveTo(px, py - 5.5 * u); c.lineTo(px - .45 * u, py - 6.2 * u); c.lineTo(px + .45 * u, py - 6.2 * u); c.fill();
+      c.font = `700 ${Math.max(9, Math.round(1.05 * u))}px system-ui`; c.textAlign = "center"; c.textBaseline = "bottom";
+      c.lineWidth = 3; c.strokeStyle = "rgba(0,0,0,.6)"; c.strokeText(p.name, px, py - 6.3 * u); c.fillStyle = "#fff"; c.fillText(p.name, px, py - 6.3 * u);
+    }
+  }
+  if (!ballDrawn) drawBall();
+  // minimapa całego boiska
+  const mw = cv.width * .3, mk = mw / 105, mh = 68 * mk, mx = cv.width - mw - 6 * (dpr), my = cv.height - mh - 6 * dpr;
+  c.fillStyle = "rgba(0,0,0,.45)"; c.fillRect(mx - 3, my - 3, mw + 6, mh + 6);
+  c.strokeStyle = "rgba(255,255,255,.6)"; c.lineWidth = 1; c.strokeRect(mx, my, mw, mh);
+  c.beginPath(); c.moveTo(mx + mw / 2, my); c.lineTo(mx + mw / 2, my + mh); c.stroke();
+  c.strokeStyle = "rgba(255,255,255,.35)"; c.strokeRect(mx + (ox - 4) * mk, my + (oy - 4) * mk, vw * mk, vh * mk);
+  for (const p of TV.players) if (!p.off) { c.fillStyle = p.shirt; c.beginPath(); c.arc(mx + p.x * mk, my + p.y * mk, Math.max(1.5, 1.1 * dpr), 0, 7); c.fill(); }
+  c.fillStyle = "#fff"; c.beginPath(); c.arc(mx + b.x * mk, my + b.y * mk, Math.max(1.8, 1.4 * dpr), 0, 7); c.fill();
+}
+function whistle() { tone([2600, 2300, 2600], .07, "square"); }
+const TV_EV = {
+  start: e => ["🏁", "Sędzia rozpoczyna mecz!"], half: e => ["⏸️", "Koniec pierwszej połowy."], end: e => ["🏁", "Koniec meczu!"],
+  goal: e => ["⚽", `<b>GOL!</b> ${esc(e.player)}${e.how === "karny" ? " z rzutu karnego" : e.how === "główka" ? " głową" : e.how === "z dystansu" ? " uderzeniem z dystansu" : e.how === "dobitka" ? " dobija piłkę" : ""}${e.assist ? ` · asysta ${esc(e.assist)}` : ""}`],
+  miss: e => ["🎯", `${esc(e.player)} uderza… obok bramki.`], save: e => ["🧤", `Świetna obrona! Bramkarz broni strzał ${esc(e.player)}.`],
+  post: e => ["🥅", `Słupek! ${esc(e.player)} był o centymetry od gola.`], corner: e => ["🚩", "Rzut rożny."],
+  yellow: e => ["🟨", `Żółta kartka: ${esc(e.player)}.`], red: e => ["🟥", `Czerwona kartka! ${esc(e.player)} schodzi z boiska.`],
+};
+function tvFeedRender() {
+  const f = $("#tvFeed"); if (!f || !TV) return;
+  const [A, B] = TV.d.teams;
+  f.innerHTML = [...TV.played].reverse().map(e => {
+    const [ic, txt] = TV_EV[e.kind](e), team = e.side ? (e.side === "a" ? A : B) : null;
+    return `<div class="tv-ev ${e.kind}"><span class="tv-m">${e.minute}'</span><span class="tv-ic">${ic}</span><span class="grow">${txt}${team ? `<small><i style="background:${team.shirt}"></i>${esc(team.name)}</small>` : ""}</span></div>`;
+  }).join("") || `<p class="hint" style="margin:4px 0">Mecz jeszcze się nie zaczął. Transmisja ruszy o czasie – możesz zostać na tym ekranie.</p>`;
+  const sb = $("#tvScore"); if (sb && !sb.classList.contains("pop")) sb.textContent = `${TV.score[0]} : ${TV.score[1]}`;
+}
+function tvStatsRender() {
+  const box = $("#tvSt"); if (!box || !TV) return;
+  const cnt = (side, kinds) => TV.played.filter(e => e.side === side && kinds.includes(e.kind)).length;
+  const pa = Math.round(TV.possT.a / (TV.possT.a + TV.possT.b) * 100);
+  const row = (name, a, b) => `<div class="tv-row"><b>${a}</b><span>${name}</span><b>${b}</b><i style="--a:${a + b ? a / (a + b) * 100 : 50}%"></i></div>`;
+  box.innerHTML = row("Strzały", cnt("a", ["goal", "miss", "save", "post"]), cnt("b", ["goal", "miss", "save", "post"]))
+    + row("Celne", cnt("a", ["goal", "save"]), cnt("b", ["goal", "save"])) + row("Rożne", cnt("a", ["corner"]), cnt("b", ["corner"]))
+    + row("Kartki", cnt("a", ["yellow", "red"]), cnt("b", ["yellow", "red"]))
+    + `<div class="tv-row"><b>${pa}%</b><span>Posiadanie</span><b>${100 - pa}%</b><i style="--a:${pa}%"></i></div>`;
+}
+setInterval(() => { if (TV) tvStatsRender(); }, 3000);
+
 function kbSlip(m, pick) {
   const d = S.bet, odd = m["odd_" + (pick === "X" ? "x" : pick)];
   const label = {"1": m.team_a, X: "Remis", "2": m.team_b}[pick];
