@@ -666,9 +666,13 @@ function appMapa() {
   const apply = () => { img.style.transform = `translate(${tx}px,${ty}px) scale(${s})`; drawPins(); };
   const fit = () => { const r = mw.getBoundingClientRect(); s = Math.min(r.width / W, r.height / H) * .98; tx = (r.width - W * s) / 2; ty = (r.height - W * s * H / W) / 2 - 40; apply(); };
   const zoomAt = (f, cx, cy) => { const ns = Math.max(.12, Math.min(3, s * f)); tx = cx - (cx - tx) * ns / s; ty = cy - (cy - ty) * ns / s; s = ns; apply(); };
+  let taxis = [];
   function drawPins() {
-    $("#pins").innerHTML = pin ? `<div class="pin" style="left:${tx + pin.x * W * s}px;top:${ty + pin.y * H * s}px">📍</div>` : "";
+    $("#pins").innerHTML = taxis.map(c => `<div class="umap-car ${c.busy ? "busy" : ""} ${c.mine ? "mine" : ""}" style="left:${tx + c.x * W * s}px;top:${ty + c.y * H * s}px">🚕</div>`).join("")
+      + (pin ? `<div class="pin" style="left:${tx + pin.x * W * s}px;top:${ty + pin.y * H * s}px">📍</div>` : "");
   }
+  const loadTaxis = () => api("/api/taxi/auta").then(r => { taxis = r.cars || []; drawPins(); }).catch(() => {});
+  loadTaxis(); const taxiIv = setInterval(() => { if (!$("#pins")) return clearInterval(taxiIv); loadTaxis(); }, 15000);
   img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; fit(); };
   if (img.complete && img.naturalWidth) { W = img.naturalWidth; H = img.naturalHeight; fit(); }
   let drag = null, moved = false;
@@ -708,7 +712,7 @@ function appMapa() {
       .then(() => toast("KRKmaps", "Lokalizacja wysłana", "📍", "#0f7a3d")).catch(fail);
   };
   const ro = new ResizeObserver(() => apply()); ro.observe(mw);
-  S.cleanup = () => ro.disconnect();
+  S.cleanup = () => { ro.disconnect(); clearInterval(taxiIv); };
 }
 
 /* ---------- 112 ---------- */
@@ -2241,13 +2245,95 @@ function urbPrice(a, b) {
   if (!pa || !pb) return 40;
   return Math.max(15, Math.round((15 + Math.hypot(pa.x - pb.x, (pa.y - pb.y) * 0.87) * 220) / 5) * 5);
 }
+/* ---------- Urban RP: mapa z taksówkami ---------- */
+const MAP_W = 1944, MAP_H = 1692;
+function placeXY(name) {
+  const q = String(name || "").trim().toLowerCase();
+  const p = q && PLACES.find(pl => pl.name.toLowerCase() === q);
+  return p ? {x: p.x, y: p.y} : null;
+}
+function urbNow() { return Date.now() / 1000 + (S.urbOff || 0); }
+function urbLerp(a, b, k) { return {x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k}; }
+// gdzie jest auto kierowcy w danej chwili kursu
+function urbCarPos(r) {
+  const A = r.pickup_x != null ? {x: r.pickup_x, y: r.pickup_y} : null, B = r.dest_x != null ? {x: r.dest_x, y: r.dest_y} : null;
+  const st = r.start_x != null ? {x: r.start_x, y: r.start_y} : null, now = urbNow();
+  if (r.status === "jedzie" && st && A) {
+    const k = Math.max(0, Math.min(.97, (now - r.accepted_at) / Math.max(60, r.eta * 60)));
+    return {pos: urbLerp(st, A, k), left: Math.max(0, Math.round(r.accepted_at + r.eta * 60 - now))};
+  }
+  if (r.status === "na_miejscu" && A) return {pos: A, left: 0};
+  if (r.status === "w_trasie" && A && B) {
+    const dur = urbTripSec(A, B), k = Math.max(0, Math.min(.97, (now - (r.started_at || now)) / dur));
+    return {pos: urbLerp(A, B, k), left: Math.max(0, Math.round((r.started_at || now) + dur - now))};
+  }
+  return null;
+}
+function urbTripSec(A, B) { return Math.max(120, Math.min(600, Math.hypot(A.x - B.x, (A.y - B.y) * MAP_H / MAP_W) * 1500)); }
+function urbClock(sec) { return sec > 59 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}` : `${sec} s`; }
+// mapa: o.points [{x,y,kind:"a"|"b"|"me"}], o.cars [{x,y,busy,mine}], o.ride (kurs do śledzenia), o.onPick(x,y), o.height
+function urbMap(el, o = {}) {
+  el.innerHTML = `<div class="umap" style="height:${o.height || 210}px"><img src="static/img/mapa.jpg" alt="" draggable="false"><svg class="umap-svg"></svg><div class="umap-pins"></div>
+    ${o.onPick ? `<div class="umap-tip">👆 Stuknij mapę, żeby pokazać, gdzie jesteś</div>` : ""}${o.ride ? `<div class="umap-eta" hidden></div>` : ""}</div>`;
+  const box = $(".umap", el), img = $("img", box), svg = $(".umap-svg", box), pins = $(".umap-pins", box);
+  let view = null;
+  const frame = () => {
+    const cw = box.clientWidth, ch = box.clientHeight; if (!cw) return;
+    const pts = [...(o.points || [])];
+    if (o.ride) { const cp = urbCarPos(o.ride); if (cp) pts.push(cp.pos); if (o.ride.start_x != null && o.ride.status === "jedzie") pts.push({x: o.ride.start_x, y: o.ride.start_y}); }
+    if (o.focusCars && o.cars) pts.push(...o.cars);
+    const fitS = Math.min(cw / MAP_W, ch / MAP_H);
+    if (!view) {
+      if (!pts.length) view = {s: fitS * 1.02, cx: .5, cy: .5};
+      else {
+        let x0 = Math.min(...pts.map(p => p.x)), x1 = Math.max(...pts.map(p => p.x)), y0 = Math.min(...pts.map(p => p.y)), y1 = Math.max(...pts.map(p => p.y));
+        const span = .16; if (x1 - x0 < span) { const m = (x0 + x1) / 2; x0 = m - span / 2; x1 = m + span / 2; } if (y1 - y0 < span) { const m = (y0 + y1) / 2; y0 = m - span / 2; y1 = m + span / 2; }
+        const sc = Math.min(cw / ((x1 - x0) * MAP_W * 1.7), ch / ((y1 - y0) * MAP_H * 1.7));
+        view = {s: Math.max(fitS, Math.min(.75, sc)), cx: (x0 + x1) / 2, cy: (y0 + y1) / 2};
+      }
+    }
+    const s = view.s, tx = cw / 2 - view.cx * MAP_W * s, ty = ch / 2 - view.cy * MAP_H * s;
+    img.style.width = MAP_W * s + "px"; img.style.transform = `translate(${tx}px,${ty}px)`;
+    const P = q => [tx + q.x * MAP_W * s, ty + q.y * MAP_H * s];
+    let html = "", line = "";
+    for (const c of o.cars || []) { const [x, y] = P(c); html += `<div class="umap-car ${c.busy ? "busy" : ""} ${c.mine ? "mine" : ""}" style="left:${x}px;top:${y}px">🚕</div>`; }
+    for (const q of o.points || []) { const [x, y] = P(q); html += `<div class="umap-pt ${q.kind}" style="left:${x}px;top:${y}px">${q.kind === "a" ? "A" : q.kind === "b" ? "B" : "🚕"}</div>`; }
+    if (o.ride) {
+      const r = o.ride, A = r.pickup_x != null ? {x: r.pickup_x, y: r.pickup_y} : null, B = r.dest_x != null ? {x: r.dest_x, y: r.dest_y} : null;
+      const cp = urbCarPos(r);
+      if (cp && A) {
+        const legEnd = r.status === "w_trasie" ? B : A;
+        if (legEnd) { const [x1, y1] = P(cp.pos), [x2, y2] = P(legEnd); line += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="leg"/>`; }
+        if (r.status !== "w_trasie" && B) { const [x1, y1] = P(A), [x2, y2] = P(B); line += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="next"/>`; }
+        const [cx, cy] = P(cp.pos); html += `<div class="umap-car ride" style="left:${cx}px;top:${cy}px">🚕</div>`;
+        const eta = $(".umap-eta", box);
+        if (eta) { eta.hidden = false; eta.innerHTML = r.status === "jedzie" ? (o.driver ? (cp.left > 15 ? `🚕 Do pasażera <b>${urbClock(cp.left)}</b>` : "🚕 Prawie u pasażera") : cp.left > 15 ? `🚕 Kierowca za <b>${urbClock(cp.left)}</b>` : "🚕 Kierowca zaraz będzie") : r.status === "na_miejscu" ? (o.driver ? "📍 Czekasz na pasażera" : "📍 Kierowca czeka na miejscu") : cp.left > 10 ? `🏁 Do celu ok. <b>${urbClock(cp.left)}</b>` : "🏁 Prawie na miejscu"; }
+      } else if (A && B) { const [x1, y1] = P(A), [x2, y2] = P(B); line += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="next"/>`; }
+      if (A) { const [x, y] = P(A); html += `<div class="umap-pt a" style="left:${x}px;top:${y}px">A</div>`; }
+      if (B) { const [x, y] = P(B); html += `<div class="umap-pt b" style="left:${x}px;top:${y}px">B</div>`; }
+    }
+    svg.innerHTML = line; pins.innerHTML = html;
+  };
+  if (o.onPick) box.onclick = e => {
+    if (!view) return;
+    const r = box.getBoundingClientRect(), k = box.clientWidth / (r.width || box.clientWidth);  // telefon może być przeskalowany
+    const cw = box.clientWidth, ch = box.clientHeight, s = view.s, tx = cw / 2 - view.cx * MAP_W * s, ty = ch / 2 - view.cy * MAP_H * s;
+    const x = ((e.clientX - r.left) * k - tx) / (MAP_W * s), y = ((e.clientY - r.top) * k - ty) / (MAP_H * s);
+    if (x >= 0 && x <= 1 && y >= 0 && y <= 1) o.onPick(+x.toFixed(4), +y.toFixed(4));
+  };
+  frame();
+  requestAnimationFrame(frame);
+  const iv = setInterval(() => { if (!box.isConnected) return clearInterval(iv); frame(); }, 1000);
+  return {redraw: (n = {}) => { Object.assign(o, n); if (n.reset) view = null; frame(); }};
+}
+
 async function appUrban(tab) {
   if (tab) urbTab = tab;
   const body = appShell("Urban RP", {cls: "urb", titleHtml: `<span class="urb-logo">Urban<b>RP</b></span>`});
   let d;
   try { d = await api("/api/taxi"); } catch (e) { body.innerHTML = `<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`; return; }
   if (S.app !== "urban") return;
-  S.urb = d;
+  S.urb = d; S.urbOff = (d.now || Date.now() / 1000) - Date.now() / 1000;
   if (!d.driver && urbTab === "kierowca") urbTab = "jedz";
   const tabs = [["jedz", "🚕 Jedź"], ...(d.driver ? [["kierowca", "🧑‍✈️ Kierowca" + (d.open && d.open.length && d.me.on_duty ? ` (${d.open.length})` : "")]] : []), ["historia", "🧾 Historia"]];
   body.innerHTML = `<div class="tabs urb-tabs">${tabs.map(([k, n]) => `<button class="${urbTab === k ? "on" : ""}" data-ut="${k}">${n}</button>`).join("")}</div><div id="urbBody"></div>`;
@@ -2264,6 +2350,7 @@ function urbRideCard(r, asDriver) {
   const who = asDriver ? r.passenger : r.driver;
   return `<div class="card urb-ride"><div class="urb-st">${r.status === "szuka" ? `<div class="urb-radar"></div>` : ""}<b>${esc(asDriver ? {jedzie: "Jedź po pasażera", na_miejscu: "Czekasz na pasażera", w_trasie: "Wieziesz pasażera"}[r.status] || r.status_text : r.status_text)}</b>
       ${r.status === "jedzie" && !asDriver ? `<span>Będzie za ok. ${r.eta} min</span>` : ""}</div>
+    ${r.pickup_x != null ? `<div class="urb-mapbox" data-urbmap="${r.id}"></div>` : ""}
     <div class="urb-catline">${r.cat_emoji || "🚗"} ${esc(r.cat_name || "Urban X")}</div>
     <div class="urb-steps">${URB_STEPS.slice(0, 4).map((s, i) => `<i class="${i <= idx ? "on" : ""}"></i>`).join("")}</div>
     <div class="urb-route"><div><span class="urb-dot a"></span>${esc(r.pickup)}</div><div><span class="urb-dot b"></span>${esc(r.dest)}</div></div>
@@ -2277,6 +2364,8 @@ function urbRideCard(r, asDriver) {
       : (["szuka", "jedzie", "na_miejscu"].includes(r.status) ? `<button class="btn sec urb-cancel" id="uCancel">Anuluj kurs</button>` : "")}</div></div>`;
 }
 function urbBindRide(box, r, asDriver) {
+  const mb = $(`[data-urbmap="${r.id}"]`, box);
+  if (mb) urbMap(mb, {ride: r, driver: asDriver, cars: r.status === "szuka" ? (S.urb.cars || []).filter(c => !c.busy) : [], height: 200});
   $$("[data-ucall]", box).forEach(b => b.onclick = () => dial(b.dataset.ucall));
   $$("[data-usms]", box).forEach(b => b.onclick = () => openThread(b.dataset.usms));
   if ($("#uCancel", box)) $("#uCancel", box).onclick = async () => {
@@ -2305,6 +2394,7 @@ function urbPassenger(box, d) {
   }
   box.innerHTML = `<div class="urb-hero"><b>Dokąd jedziemy?</b><span>${d.online ? `🟢 ${d.online} ${d.online === 1 ? "kierowca" : "kierowców"} na służbie` : "🔴 Brak kierowców na służbie – zamówienie poczeka do 15 min"}</span></div>
     <div class="card"><datalist id="urbPl">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>
+      <div id="uMap" class="urb-mapbox"></div>
       <div class="urb-in"><span class="urb-dot a"></span><input class="in" id="uFrom" list="urbPl" maxlength="60" placeholder="Skąd? (np. Rynek Główny)"></div>
       <div class="urb-in"><span class="urb-dot b"></span><input class="in" id="uTo" list="urbPl" maxlength="60" placeholder="Dokąd? (np. Nowa Huta)"></div>
       <div class="lbl">Kategoria</div><div class="urb-cats">${d.categories.map(c => `<button class="urb-cat" data-cat="${c.id}"><b>${c.emoji}</b><span>${esc(c.name)}</span><small>${esc(c.desc)}</small><i data-cp="${c.id}"></i></button>`).join("")}</div>
@@ -2322,14 +2412,20 @@ function urbPassenger(box, d) {
     $$("[data-cat]", box).forEach(b => b.classList.toggle("on", b.dataset.cat === cat));
   };
   $$("[data-cat]", box).forEach(b => b.onclick = () => { cat = b.dataset.cat; auto(); });
-  $("#uFrom", box).onchange = $("#uTo", box).onchange = auto;
+  const freeCars = (d.cars || []).filter(c => !c.busy);
+  const om = urbMap($("#uMap", box), {cars: freeCars, focusCars: true, height: 190});
+  const pts = () => { const a = placeXY($("#uFrom", box).value), b = placeXY($("#uTo", box).value);
+    return [...(a ? [{...a, kind: "a"}] : []), ...(b ? [{...b, kind: "b"}] : [])]; };
+  $("#uFrom", box).onchange = $("#uTo", box).onchange = () => { auto(); const p = pts(); om.redraw({points: p, focusCars: !p.length, reset: true}); };
   auto();
   $("#uMinus", box).onclick = () => { pr.value = Math.max(d.min_price, (+pr.value || 0) - 5); };
   $("#uPlus", box).onclick = () => { pr.value = Math.min(d.max_price, (+pr.value || 0) + 5); };
   $("#uOrder", box).onclick = async () => {
     $("#uOrder", box).disabled = true;
     try {
-      await api("/api/taxi/zamow", {body: {pickup: $("#uFrom", box).value, dest: $("#uTo", box).value, note: $("#uNote", box).value, price: +pr.value, category: cat}});
+      const A = placeXY($("#uFrom", box).value), B = placeXY($("#uTo", box).value);
+      await api("/api/taxi/zamow", {body: {pickup: $("#uFrom", box).value, dest: $("#uTo", box).value, note: $("#uNote", box).value, price: +pr.value, category: cat,
+        pickup_x: A && A.x, pickup_y: A && A.y, dest_x: B && B.x, dest_y: B && B.y}});
       toast("Urban RP", "Szukamy kierowcy…", "🚕", "#f5c518"); appUrban("jedz");
     } catch (e) { $("#uErr", box).textContent = e.message; $("#uOrder", box).disabled = false; }
   };
@@ -2343,7 +2439,10 @@ function urbDriver(box, d) {
       <input class="in" id="uCar" maxlength="40" placeholder="Auto (np. Toyota Prius, czarna)" value="${esc(m.car)}" style="margin-top:10px">
       <input class="in" id="uPlate" maxlength="12" placeholder="Tablica (np. KR 12345)" value="${esc(m.plate)}">
       <button class="btn sec" id="uSaveCar">Zapisz auto</button></details>
-    ${d.job ? `<div class="lbl">Twój kurs</div>${urbRideCard(d.job, true)}` : ""}
+    ${d.job ? `<div class="lbl">Twój kurs</div>${urbRideCard(d.job, true)}` : `<div class="lbl">📍 Twoja pozycja na mapie</div>
+      <div class="card urb-pos"><div id="uPosMap" class="urb-mapbox"></div>
+      <div class="urb-in"><input class="in" id="uPosPl" list="urbPl2" placeholder="…albo wpisz miejsce (np. Kazimierz)" style="margin:8px 0 0"><datalist id="urbPl2">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist></div>
+      <p class="hint" style="margin:6px 0 0">${m.pos ? "Pasażerowie widzą Twoją taksówkę na mapie, gdy jesteś na służbie." : "Ustaw, gdzie jesteś – pasażerowie zobaczą Twoją taksówkę na mapie."}</p></div>`}
     <div class="lbl">Zlecenia czekające (${d.open.length})</div>
     ${d.open.map(r => `<div class="card urb-job"><div class="urb-catline">${r.cat_emoji} ${esc(r.cat_name)}</div><div class="urb-route"><div><span class="urb-dot a"></span>${esc(r.pickup)}</div><div><span class="urb-dot b"></span>${esc(r.dest)}</div></div>
       ${r.note ? `<p class="hint" style="margin:6px 0 0">📝 ${esc(r.note)}</p>` : ""}
@@ -2356,6 +2455,15 @@ function urbDriver(box, d) {
     try { await api(`/api/taxi/${b.dataset.acc}/przyjmij`, {body: {eta: +b.dataset.eta}}); sfx.ok(); toast("Urban RP", "Kurs przyjęty – jedź po pasażera!", "🚕", "#f5c518"); appUrban("kierowca"); } catch (e) { fail(e); appUrban("kierowca"); }
   });
   if (d.job) urbBindRide(box, d.job, true);
+  else if ($("#uPosMap", box)) {
+    const setPos = async (x, y) => {
+      try { await api("/api/taxi/pozycja", {body: {x, y}}); m.pos = {x, y}; pm.redraw({points: [{x, y, kind: "me"}, ...jobs]}); toast("Urban RP", "Pozycja: okolice " + nearestPlace(x, y).name, "📍", "#f5c518"); }
+      catch (e) { fail(e); }
+    };
+    const jobs = d.open.filter(r => r.pickup_x != null).map(r => ({x: r.pickup_x, y: r.pickup_y, kind: "a"}));
+    const pm = urbMap($("#uPosMap", box), {points: [...(m.pos ? [{...m.pos, kind: "me"}] : []), ...jobs], onPick: setPos, height: 200});
+    $("#uPosPl", box).onchange = () => { const q = placeXY($("#uPosPl", box).value); if (q) { setPos(q.x, q.y); pm.redraw({reset: true}); } };
+  }
 }
 function onTaxiEvent(e) {
   if (e.kind === "taken") { if (S.app === "urban" && urbTab === "kierowca") appUrban(); return; }

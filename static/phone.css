@@ -674,3 +674,24 @@ body.full input,body.full textarea,body.full select{font-size:16px !important}
 .tv-ev:last-child{border:0}.tv-ev.goal{background:#ffb3001a;margin:0 -12px;padding:8px 12px}
 .tv-m{flex:none;width:30px;color:#9aa3b5;font-weight:800;font-variant-numeric:tabular-nums}.tv-ic{flex:none}
 .tv-ev small{display:flex;align-items:center;gap:4px;font-size:11px;color:#9aa3b5;margin-top:2px}.tv-ev small i{width:8px;height:10px;border-radius:2px}
+
+/* Urban RP – mapa */
+.urb-mapbox{margin:10px 0 6px}
+.umap{position:relative;overflow:hidden;border-radius:14px;background:#0b1220;border:1px solid #ffffff14;touch-action:manipulation}
+.umap img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;user-select:none;pointer-events:none;filter:saturate(.9) brightness(.92)}
+.umap-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.umap-svg line{stroke-linecap:round}
+.umap-svg .leg{stroke:#f5c518;stroke-width:4;stroke-dasharray:2 7;animation:umapDash 1s linear infinite}
+.umap-svg .next{stroke:#ffffffaa;stroke-width:3;stroke-dasharray:6 6}
+@keyframes umapDash{to{stroke-dashoffset:-9}}
+.umap-pins{position:absolute;inset:0;pointer-events:none}
+.umap-car{position:absolute;transform:translate(-50%,-50%);font-size:20px;filter:drop-shadow(0 2px 3px #000a);transition:left 1s linear,top 1s linear}
+.umap-car.busy{opacity:.75;font-size:17px;filter:drop-shadow(0 2px 3px #000a) grayscale(.4)}
+.umap-car.mine{outline:2px solid #f5c518;border-radius:50%;background:#f5c51833}
+.umap-car.ride{font-size:26px;z-index:3;animation:umapCar 1.2s ease-in-out infinite}
+@keyframes umapCar{50%{transform:translate(-50%,-58%)}}
+.umap-pt{position:absolute;transform:translate(-50%,-100%);min-width:24px;height:24px;padding:0 5px;border-radius:12px 12px 12px 2px;display:grid;place-items:center;font-size:12px;font-weight:900;color:#000;z-index:2;box-shadow:0 3px 8px #000a}
+.umap-pt.a{background:#34c759}.umap-pt.b{background:#ff5a5f;color:#fff}.umap-pt.me{transform:translate(-50%,-50%);width:34px;height:34px;padding:0;border-radius:50%;background:#f5c51833;border:2px solid #f5c518;font-size:20px;box-shadow:0 0 0 6px #f5c5181f}
+.umap-tip,.umap-eta{position:absolute;left:8px;right:8px;bottom:8px;padding:7px 10px;border-radius:10px;background:#000b;color:#fff;font-size:12.5px;text-align:center;pointer-events:none}
+.umap-eta{top:8px;bottom:auto;right:auto;font-size:13px}.umap-eta b{color:#f5c518}
+#pins .umap-car{z-index:2}
