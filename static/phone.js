@@ -107,6 +107,7 @@ const APPS = [
   {id: "eremiza", name: "e-Remiza", icon: "🚒", bg: "linear-gradient(160deg,#ff5f3c,#a3120a)", osp: true},
   {id: "krakgram", name: "Krakgram", icon: "📸", bg: "linear-gradient(45deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5)"},
   {id: "bank", name: "Bank", icon: "🏦", bg: "linear-gradient(160deg,#1b5fd1,#0b2d6e)"},
+  {id: "domy", name: "Domy", icon: "🏡", bg: "linear-gradient(160deg,#2f9e6e,#145a43)"},
   {id: "mobywatel", name: "mObywatel", icon: "🦅", bg: "linear-gradient(160deg,#ffffff 0 50%,#dc143c 50%)"},
   {id: "muzyka", name: "Muzyka", icon: "🎵", bg: "linear-gradient(160deg,#ff2d55,#8a1fd1)"},
   {id: "urban", name: "Urban RP", icon: "🚕", bg: "linear-gradient(160deg,#2b2b2b,#000)"},
@@ -2105,6 +2106,105 @@ function musDraw() {
   });
 }
 
+/* ---------- Nieruchomości ---------- */
+let domTab = "oferty", domRegion = "all";
+const DOM_BG = {springfield: "linear-gradient(150deg,#7ed6a5,#2f9e6e)", river: "linear-gradient(150deg,#7aa7ff,#3451b2)", county: "linear-gradient(150deg,#f5c36b,#b7791f)"};
+function domDays(ts) { const d = Math.ceil((ts - Date.now() / 1000) / 86400); return d <= 0 ? "dziś" : d === 1 ? "jutro" : `za ${d} dni`; }
+async function appDomy(tab) {
+  if (tab) domTab = tab;
+  const body = appShell("Nieruchomości", {cls: "dom", titleHtml: `<span class="dom-logo">🏡 Nieruchomości</span>`, action: `<div class="kb-cash" id="domCash">…</div>`});
+  body.innerHTML = `<div class="tabs">${[["oferty", "🔑 Na sprzedaż"], ["moje", "🏠 Moje domy"]].map(([k, n]) =>
+    `<button class="${domTab === k ? "on" : ""}" data-dt="${k}">${n}</button>`).join("")}</div><div id="domBody"><div class="empty"><div class="spin"></div></div></div>`;
+  $$("[data-dt]", body).forEach(b => b.onclick = () => appDomy(b.dataset.dt));
+  let d;
+  try { d = await api("/api/domy"); } catch (e) { $("#domBody").innerHTML = `<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`; return; }
+  if (S.app !== "domy") return;
+  S.domy = d;
+  $("#domCash").textContent = "🏦 " + zl(S.wallet ? S.wallet.bank : 0);
+  const box = $("#domBody");
+  const mine = d.houses.filter(h => h.mine);
+  if (domTab === "oferty") {
+    const offers = d.houses.filter(h => !h.mine && (!h.owned || h.for_sale) && (domRegion === "all" || h.region === domRegion));
+    box.innerHTML = `<div class="dom-regs"><button class="${domRegion === "all" ? "on" : ""}" data-r="all">🗺️ Wszystkie</button>${d.regions.map(r =>
+        `<button class="${domRegion === r.id ? "on" : ""}" data-r="${r.id}">${r.icon} ${esc(r.name)}</button>`).join("")}</div>
+      ${domRegion !== "all" ? `<p class="hint dom-rdesc">${esc(d.regions.find(r => r.id === domRegion).desc)}</p>` : ""}
+      ${offers.map(h => domCard(h)).join("") || `<div class="empty"><b>🏚️</b>Brak wolnych nieruchomości w tym rejonie.</div>`}
+      <p class="hint" style="text-align:center">Podatek: ${d.tax_pct}% ceny domu co tydzień, pobierany automatycznie z banku.<br>Możesz mieć najwyżej ${d.max_owned} nieruchomości.</p>`;
+    $$("[data-r]", box).forEach(b => b.onclick = () => { domRegion = b.dataset.r; appDomy(); });
+    $$("[data-buy]", box).forEach(b => b.onclick = () => domBuy(d.houses.find(h => h.id === +b.dataset.buy)));
+  } else {
+    const debt = mine.reduce((a, h) => a + h.debt, 0), tax = mine.reduce((a, h) => a + h.tax, 0);
+    box.innerHTML = (mine.length ? `<div class="dom-sum"><div><b>${mine.length}/${d.max_owned}</b><span>nieruchomości</span></div><div><b>${zl(tax)}</b><span>podatek / tydz.</span></div>
+        <div><b class="${debt ? "kb-down" : ""}">${zl(debt)}</b><span>zaległości</span></div></div>` : "")
+      + (mine.map(h => domCard(h, true)).join("") || `<div class="empty"><b>🔑</b>Nie masz jeszcze domu.<br>Zajrzyj do zakładki „Na sprzedaż”.</div>`);
+    $$("[data-pay]", box).forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { const r = await api(`/api/domy/${b.dataset.pay}/podatek`, {body: {}}); toast("Urząd Skarbowy", `Zapłacono zaległość ${zl(r.paid)}`, "🧾", "#2f9e6e"); await refreshMe(); appDomy(); }
+      catch (e) { fail(e); b.disabled = false; }
+    });
+    $$("[data-manage]", box).forEach(b => b.onclick = () => domManage(d.houses.find(h => h.id === +b.dataset.manage), d));
+  }
+}
+function domCard(h, own) {
+  const seller = h.owned && h.for_sale && !h.mine;
+  const price = seller ? h.for_sale : h.price;
+  return `<div class="card dom-card">
+    <div class="dom-img" style="background:${DOM_BG[h.region] || DOM_BG.springfield}"><span>${h.icon}</span><i>${h.region_icon} ${esc(h.region_name)}</i>${seller ? `<em>od gracza</em>` : ""}${own && h.for_sale ? `<em>wystawiony</em>` : ""}</div>
+    <div class="dom-info"><div class="dom-t"><b>${esc(h.name)}</b><small>${esc(h.kind_name)} · #${h.id}</small></div>
+      <div class="dom-feat"><span>🚗 ${h.garage ? h.garage + (h.garage === 1 ? " miejsce" : h.garage < 5 ? " miejsca" : " miejsc") : "bez garażu"}</span><span>🧾 ${zl(h.tax)}/tydz.</span>${seller ? `<span>👤 ${esc(h.owner_name || "gracz")}</span>` : ""}</div>
+      ${own ? `<div class="dom-own">${h.debt ? `<div class="dom-debt">⚠️ Zaległy podatek <b>${zl(h.debt)}</b><button class="btn red sm" data-pay="${h.id}">Zapłać</button></div>` : ""}
+          <div class="dom-kv"><span>Właściciel</span><b>${esc(h.owner_name || "")}</b></div>
+          <div class="dom-kv"><span>Następny podatek</span><b>${zl(h.tax)} · ${domDays(h.tax_due)}</b></div>
+          ${h.for_sale ? `<div class="dom-kv"><span>Na sprzedaż za</span><b>${zl(h.for_sale)}</b></div>` : ""}
+          <button class="btn dom-mg" data-manage="${h.id}">⚙️ Zarządzaj</button></div>`
+        : `<div class="dom-buy"><b>${zl(price)}</b><button class="btn dom-go" data-buy="${h.id}">Kup</button></div>`}
+    </div></div>`;
+}
+function domBuy(h) {
+  const price = h.owned ? h.for_sale : h.price;
+  const bank = S.wallet ? S.wallet.bank : 0;
+  polSheet("Kupno nieruchomości", `<div class="dom-sh"><span>${h.icon}</span><b>${esc(h.name)}</b><small>${h.region_icon} ${esc(h.region_name)} · ${esc(h.kind_name)}</small></div>
+    <div class="dom-kv"><span>Cena</span><b>${zl(price)}</b></div>
+    <div class="dom-kv"><span>Podatek co tydzień</span><b>${zl(h.tax)}</b></div>
+    <div class="dom-kv"><span>Twoje konto</span><b class="${bank < price ? "kb-down" : ""}">${zl(bank)}</b></div>
+    <p class="hint">Podatek pobierany jest automatycznie z banku co 7 dni. Jeśli zabraknie pieniędzy przez ${S.domy.debt_weeks} tygodnie, dom zajmie komornik.${h.owned ? " Pieniądze trafią do obecnego właściciela." : ""}</p>
+    <div class="err" id="dbErr"></div><button class="btn dom-go big" id="dbGo" ${bank < price ? "disabled" : ""}>${bank < price ? "Za mało pieniędzy w banku" : "🔑 Kupuję za " + zl(price)}</button>`, box => {
+    $("#dbGo", box).onclick = async () => {
+      $("#dbGo", box).disabled = true;
+      try {
+        await api(`/api/domy/${h.id}/kup`, {body: {}});
+        box.remove(); tone([523, 659, 784, 1046], .1);
+        toast("Gratulacje! 🎉", `${h.name} jest Twój. Klucze w kieszeni!`, "🔑", "#2f9e6e");
+        await refreshMe(); appDomy("moje");
+      } catch (e) { $("#dbErr", box).textContent = e.message; $("#dbGo", box).disabled = false; }
+    };
+  });
+}
+function domManage(h, d) {
+  polSheet(h.name, `<div class="lbl">Sprzedaj innemu graczowi</div>
+    <p class="hint" style="margin-top:0">Dom pojawi się w zakładce „Na sprzedaż” u innych graczy. Gdy ktoś go kupi, pieniądze wpłyną Ci na konto.</p>
+    <input class="in" id="dmP" type="number" inputmode="numeric" min="1000" placeholder="Cena w zł" value="${h.for_sale || h.price}">
+    <button class="btn dom-go" id="dmList">${h.for_sale ? "💾 Zmień cenę" : "📢 Wystaw na sprzedaż"}</button>
+    ${h.for_sale ? `<button class="btn" id="dmUn">Zdejmij z sprzedaży</button>` : ""}
+    <div class="lbl">Sprzedaj miastu</div>
+    <p class="hint" style="margin-top:0">Od razu, za ${d.sell_pct}% ceny katalogowej${h.debt ? " (minus zaległy podatek)" : ""}.</p>
+    <button class="btn red" id="dmCity">🏛️ Sprzedaj za ${zl(Math.max(0, h.sell_city - h.debt))}</button><div class="err" id="dmErr"></div>`, box => {
+    const err = m => $("#dmErr", box).textContent = m;
+    $("#dmList", box).onclick = async () => {
+      try { await api(`/api/domy/${h.id}/wystaw`, {body: {price: +$("#dmP", box).value}}); box.remove(); toast("Ogłoszenie", "Dom wystawiony na sprzedaż", "📢", "#2f9e6e"); appDomy(); }
+      catch (e) { err(e.message); }
+    };
+    if ($("#dmUn", box)) $("#dmUn", box).onclick = async () => {
+      try { await api(`/api/domy/${h.id}/wystaw`, {body: {price: 0}}); box.remove(); appDomy(); } catch (e) { err(e.message); }
+    };
+    $("#dmCity", box).onclick = async () => {
+      if (!confirm(`Na pewno sprzedać „${h.name}” miastu? Tego nie da się cofnąć.`)) return;
+      try { const r = await api(`/api/domy/${h.id}/sprzedaj`, {body: {}}); box.remove(); toast("Sprzedano", `Na konto wpłynęło ${zl(r.got)}`, "🏛️", "#2f9e6e"); await refreshMe(); appDomy(); }
+      catch (e) { err(e.message); }
+    };
+  });
+}
+
 /* ---------- mObywatel + przełączanie postaci ---------- */
 let mobTimer = null;
 async function appMobywatel() {
@@ -2154,6 +2254,9 @@ async function appMobywatel() {
     <div class="card mob-doc"><div class="mob-dh"><span>🚙</span><b>Pojazdy</b><i>${d.vehicles.length}</i></div>
       ${d.vehicles.map(v => `<div class="mob-car"><span>${esc(v.model)}</span><b class="mob-plate">${esc(v.plate)}</b></div>`).join("") || `<p class="hint" style="margin:6px 0 0">Brak pojazdów zarejestrowanych na tę postać.</p>`}</div>
 
+    <div class="card mob-doc"><div class="mob-dh"><span>🏡</span><b>Nieruchomości</b><i>${(d.houses || []).length}</i></div>
+      ${(d.houses || []).map(h => `<div class="mob-car"><span>${h.icon} ${esc(h.name)}<small class="mob-sub">${esc(h.region)} · właściciel: ${esc(h.owner_name || "")}</small></span>${h.debt ? `<b class="mob-bad" style="padding:2px 6px;border-radius:6px">zaległość</b>` : `<b class="mob-ok" style="padding:2px 6px;border-radius:6px">akt własności</b>`}</div>`).join("") || `<p class="hint" style="margin:6px 0 0">Brak nieruchomości. Kupisz je w aplikacji Domy.</p>`}</div>
+
     <div class="card mob-doc"><div class="mob-dh"><span>🧾</span><b>Mandaty</b>${d.fines.length ? `<i class="mob-bad">${zl(finesSum)}</i>` : `<i class="mob-ok">BRAK</i>`}</div>
       ${d.fines.map(f => `<div class="mob-car"><span>${esc(f.reason)}</span><b>${zl(f.due)}</b></div>`).join("") || `<p class="hint" style="margin:6px 0 0">Nie masz nieopłaconych mandatów. 👍</p>`}</div>
 
@@ -2197,7 +2300,7 @@ async function afterSwitch(profile) {
 }
 
 const APPS_FN = {
-  bank: appBank, mobywatel: appMobywatel, muzyka: appMuzyka, urban: () => appUrban(), krakbet: () => appKrakbet(), telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
+  bank: appBank, domy: () => appDomy(), mobywatel: appMobywatel, muzyka: appMuzyka, urban: () => appUrban(), krakbet: () => appKrakbet(), telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
   aparat: appAparat, galeria: appGaleria, mapa: appMapa, "112": app112, ustawienia: appUstawienia,
   golab: () => window.KRKGames.golab(appShell("Gołąb Hop", {bg: "#000"})), golebie: () => window.KRKGames.golebie(appShell("Wściekłe Gołębie", {bg: "#000"})),
   snake: () => window.KRKGames.snake(appShell("Snake", {bg: "#000"})), saper: () => window.KRKGames.saper(appShell("Saper", {bg: "#11151c"})),
@@ -2234,6 +2337,9 @@ function connectWs() {
       if (e.message.user_id !== S.me.user_id) sfx.radio();
     } else if (e.type === "chat" || e.type === "chat_room" || e.type === "groupcall" || e.type === "groupcall_end") {
       onChatEvent(e);
+    } else if (e.type === "house") {
+      toast("Nieruchomości", e.text, "🏡", "#2f9e6e"); refreshMe();
+      if (S.app === "domy") appDomy();
     } else if (e.type === "switch") {
       if (Date.now() - (S.switchAt || 0) > 8000 && (!S.me || S.me.number !== e.number)) { refreshMe(); toast("Zmiana postaci", `Telefon przełączony na ${e.name} · ${fmt(e.number)}`, "🦅", "#dc143c"); }
     } else if (e.type === "taxi") {
