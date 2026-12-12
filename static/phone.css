@@ -532,3 +532,36 @@ body.full .homebar{bottom:calc(6px + env(safe-area-inset-bottom,0px))}
 .kb-win{font-size:14px;margin:6px 0 10px}.kb-win b{color:#7dffb0;font-size:17px}
 .kb-go{background:linear-gradient(160deg,#1ed760,#0e8a3e)}
 body.full input,body.full textarea,body.full select{font-size:16px !important}
+
+/* Urban RP */
+.urb .bar{background:#000}
+.urb-logo{font-weight:800;letter-spacing:-.5px}.urb-logo b{color:#f5c518;margin-left:2px}
+.urb-tabs button{white-space:nowrap}
+.urb-hero{padding:4px 2px 12px}.urb-hero b{display:block;font-size:24px;font-weight:800}.urb-hero span{font-size:12.5px;color:var(--mute)}
+.urb-in{display:flex;align-items:center;gap:10px}.urb-in .in{flex:1}
+.urb-dot{width:10px;height:10px;border-radius:50%;flex:none;display:inline-block}.urb-dot.a{background:#34c759}.urb-dot.b{background:#f5c518;border-radius:2px}
+.urb-pr{display:flex;gap:8px;align-items:center}.urb-pr .in{margin:0;text-align:center;font-size:20px;font-weight:800}
+.urb-go{background:#f5c518 !important;color:#111 !important;font-weight:800}
+.urb-ride{padding:14px}
+.urb-st{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;padding:4px 0 10px}.urb-st b{font-size:18px}.urb-st span{font-size:13px;color:#f5c518}
+.urb-radar{width:56px;height:56px;border-radius:50%;background:radial-gradient(circle,#f5c518 0 18%,transparent 19%);box-shadow:0 0 0 0 #f5c51888;animation:radar 1.6s infinite;margin-bottom:6px}
+@keyframes radar{to{box-shadow:0 0 0 26px #f5c51800}}
+.urb-steps{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:12px}.urb-steps i{height:4px;border-radius:2px;background:#ffffff22}.urb-steps i.on{background:#f5c518}
+.urb-route{display:flex;flex-direction:column;gap:8px;font-size:14px;font-weight:600}.urb-route div{display:flex;align-items:center;gap:10px}
+.urb-who{display:flex;align-items:center;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.urb-who small{display:block;font-size:12px;color:var(--mute)}
+.urb-plate{display:inline-block;padding:1px 6px;border-radius:4px;background:#fff;color:#111;font-weight:800;font-size:11px;border-left:5px solid #1a4fd6;letter-spacing:.04em}
+.urb-price{margin-top:12px;font-size:13px;color:var(--mute)}.urb-price b{color:#fff;font-size:16px}
+.urb-acts{display:flex;flex-direction:column;gap:8px;margin-top:10px}.urb-acts .btn{margin:0}
+.urb-cancel{color:#ff6b78 !important}
+.urb-duty{display:flex;align-items:center;gap:12px}.urb-duty.on{border:1px solid #34c75966;background:#34c75914}.urb-duty small{display:block;font-size:12px;color:var(--mute)}
+.urb-car summary{cursor:pointer;font-size:13.5px;list-style:none}.urb-car summary::-webkit-details-marker{display:none}
+.urb-job{border-left:4px solid #f5c518}
+.urb-jf{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12.5px;color:var(--mute)}.urb-jf b{font-size:17px}
+.urb-eta{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12.5px;flex-wrap:wrap}
+.urb-eta button{flex:1;padding:9px 6px;border-radius:10px;background:#f5c518;color:#111;font-weight:800}
+.urb-h .urb-hr{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+.urb-rate{text-align:center}.urb-big{font-size:44px}
+.urb-stars{display:flex;justify-content:center;gap:6px;margin:6px 0 12px}.urb-stars button{font-size:34px;color:#ffffff33}.urb-stars button.on{color:#f5c518}
+.kb-q button.on{background:#f5c518;color:#111;font-weight:700}
+.urb-duty .grow{flex:1;min-width:0}
