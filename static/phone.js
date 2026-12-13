@@ -110,6 +110,7 @@ const APPS = [
   {id: "mobywatel", name: "mObywatel", icon: "🦅", bg: "linear-gradient(160deg,#ffffff 0 50%,#dc143c 50%)"},
   {id: "muzyka", name: "Muzyka", icon: "🎵", bg: "linear-gradient(160deg,#ff2d55,#8a1fd1)"},
   {id: "urban", name: "Urban RP", icon: "🚕", bg: "linear-gradient(160deg,#2b2b2b,#000)"},
+  {id: "drogowa", name: "Pomoc drogowa", icon: "🚛", bg: "linear-gradient(160deg,#ffb300,#e65100)"},
   {id: "krakbet", name: "KrakBet", icon: "⚽", bg: "linear-gradient(160deg,#1ed760,#0a5c2c)"},
   {id: "pogoda", name: "Pogoda", icon: "🌤️", bg: "linear-gradient(160deg,#4fb3ff,#1c5fd6)"},
   {id: "radio", name: "Radio", icon: "📻", bg: "linear-gradient(160deg,#3a4a3a,#111a11)"},
@@ -2605,6 +2606,135 @@ function onTaxiEvent(e) {
   if (S.app === "urban") appUrban();
 }
 
+/* ---------- Pomoc drogowa: laweta, naprawy, odśnieżanie od kilometra ---------- */
+let rdTab = "wezwij";
+const RD_STEPS = [["nowe", "Zgłoszone"], ["przyjete", "Jedzie"], ["na_miejscu", "Na miejscu"], ["zakonczone", "Gotowe"]];
+const km2 = v => (+v || 0).toFixed(2).replace(".", ",");
+async function appDrogowa(tab) {
+  if (tab) rdTab = tab;
+  const body = appShell("Pomoc drogowa", {cls: "rd", titleHtml: `<span class="rd-logo">🚛 Pomoc<b>Drogowa</b></span>`});
+  let d;
+  try { d = await api("/api/drogowa"); } catch (e) { body.innerHTML = `<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`; return; }
+  if (S.app !== "drogowa") return;
+  if (!d.worker && rdTab === "praca") rdTab = "wezwij";
+  const tabs = [["wezwij", "🆘 Wezwij pomoc"], ...(d.worker ? [["praca", "🚛 Praca" + (d.open.length ? ` (${d.open.length})` : "")]] : [])];
+  body.innerHTML = `<div class="tabs urb-tabs">${tabs.map(([k, n]) => `<button class="${rdTab === k ? "on" : ""}" data-rt="${k}">${n}</button>`).join("")}</div><div id="rdBody"></div>`;
+  $$("[data-rt]", body).forEach(b => b.onclick = () => appDrogowa(b.dataset.rt));
+  const box = $("#rdBody");
+  if (rdTab === "praca") rdWork(box, d); else rdCall(box, d);
+  // samo się odświeża: status zlecenia, nowe zlecenia, licznik odśnieżania
+  const sig = JSON.stringify([d.order && d.order.status, d.job && d.job.status, (d.open || []).map(j => j.id)]);
+  const anchor = box.firstElementChild || box;
+  const iv = setInterval(async () => {
+    if (!anchor.isConnected || S.app !== "drogowa") return clearInterval(iv);
+    try {
+      const x = await api("/api/drogowa");
+      if (!anchor.isConnected) return clearInterval(iv);
+      if (JSON.stringify([x.order && x.order.status, x.job && x.job.status, (x.open || []).map(j => j.id)]) !== sig || !!x.shift !== !!d.shift) { clearInterval(iv); appDrogowa(); return; }
+      if (x.shift) rdShiftBox(x.shift, x.rates);
+      if (x.job) rdJobLive(x.job);
+    } catch (e) { /* za chwilę */ }
+  }, 4000);
+}
+function rdSteps(st) {
+  const idx = st === "holuje" ? 2 : RD_STEPS.findIndex(s => s[0] === st);
+  return `<div class="urb-steps rd-steps">${RD_STEPS.map((s, i) => `<i class="${i <= idx ? "on" : ""}"></i>`).join("")}</div>`;
+}
+function rdCall(box, d) {
+  const o = d.order;
+  if (o) {
+    box.innerHTML = `<div class="card rd-order"><div class="urb-catline rd-cat">${o.emoji} ${esc(o.kind_name)}</div>
+      <div class="rd-st">${esc(o.status_text)}</div>${rdSteps(o.status)}
+      <div class="rd-place">📍 ${esc(o.place.replace(/^📍\s*/, ""))}</div>${o.note ? `<p class="hint">📝 ${esc(o.note)}</p>` : ""}
+      ${o.worker ? `<div class="urb-who"><div class="av">🚛</div><div class="grow"><b>${esc(o.worker)}</b><div class="t2">Pomoc drogowa</div></div>
+        ${o.worker_number ? `<button class="ibtn" data-rdcall="${esc(o.worker_number)}">📞</button>` : ""}</div>` : `<p class="hint">⏳ Czekamy, aż ktoś z pomocy drogowej przyjmie zgłoszenie…</p>`}
+      ${o.status === "holuje" ? `<div class="rd-meter"><span>🚛 Holowanie</span><b>${km2(o.tow_km)} km</b><small>${zl(o.tow_fee)} · ${zl(d.rates.tow_km)}/km</small></div>` : ""}
+      <p class="hint">Zapłacono ${zl(o.price)}${o.tow ? ` · holowanie dopłacasz ${zl(d.rates.tow_km)} za każdy km` : ""}</p>
+      ${["nowe", "przyjete"].includes(o.status) ? `<button class="btn sec" id="rdCancel">Anuluj (zwrot pieniędzy)</button>` : ""}</div>`;
+    const c = $("#rdCancel", box);
+    if (c) c.onclick = async () => { try { await api(`/api/drogowa/${o.id}/anuluj`, {body: {}}); toast("Pomoc drogowa", "Anulowano, pieniądze wróciły.", "🚛", "#ffb300"); appDrogowa(); } catch (e) { fail(e); } };
+    $$("[data-rdcall]", box).forEach(b => b.onclick = () => dial(b.dataset.rdcall));
+    return;
+  }
+  let kind = d.kinds[0].id;
+  box.innerHTML = `<div class="rd-hero"><b>Auto stanęło?</b><span>Laweta, mechanik, paliwo – przyjedziemy do Ciebie.</span></div>
+    <div class="urb-cats">${d.kinds.map(k => `<button class="urb-cat rd-k ${k.id === kind ? "on" : ""}" data-rk="${k.id}"><b>${k.emoji}</b><span>${esc(k.name)}</span><i>${zl(k.price)}</i>
+      <small>${k.tow ? `+ ${zl(d.rates.tow_km)}/km holowania` : "stała cena"}</small></button>`).join("")}</div>
+    <button class="btn sec" id="rdGame">📍 Jestem w grze – weź moją pozycję</button>
+    <input class="in" id="rdPlace" maxlength="80" placeholder="…albo wpisz, gdzie stoisz (np. ul. Wielicka 12)">
+    <input class="in" id="rdNote" maxlength="200" placeholder="Co się stało? (np. przebita opona, czarne BMW)">
+    <button class="btn rd-go" id="rdOrder">🆘 Wezwij pomoc drogową</button>
+    <p class="hint">Na koncie: ${zl(d.wallet)}. Płacisz od razu, a gdy nikt nie przyjmie zlecenia – pieniądze wracają.</p>`;
+  $$("[data-rk]", box).forEach(b => b.onclick = () => { kind = b.dataset.rk; $$("[data-rk]", box).forEach(x => x.classList.toggle("on", x === b)); });
+  const send = async fromGame => {
+    try { await api("/api/drogowa/zamow", {body: {kind, place: $("#rdPlace", box).value, note: $("#rdNote", box).value, from_game: fromGame}}); sfx.ok(); toast("Pomoc drogowa", "Zgłoszenie wysłane!", "🚛", "#ffb300"); appDrogowa(); }
+    catch (e) { fail(e); }
+  };
+  $("#rdOrder", box).onclick = () => send(false);
+  $("#rdGame", box).onclick = () => send(true);
+}
+function rdShiftBox(sh, rates) {
+  const el = $("#rdShift"); if (!el) return;
+  el.innerHTML = `<div class="rd-meter big"><span>❄️ ODŚNIEŻANIE · LIVE</span><b>${zl(sh.earned)}</b>
+    <div class="rd-row"><div><b>${km2(sh.km)}</b><small>km</small></div><div><b>${Math.floor(sh.minutes)} min</b><small>czas</small></div><div><b>${zl(rates.snow_km)}</b><small>za km</small></div></div>
+    ${sh.capped ? `<small>Limit ${zl(rates.snow_cap)}/h – reszta kilometrów nie jest płatna</small>` : `<small>Jedź pługiem w drużynie DOT – liczymy prawdziwe kilometry z gry</small>`}</div>`;
+}
+function rdJobLive(j) {
+  const el = $("#rdLive"); if (!el) return;
+  const n = j.nav;
+  el.innerHTML = (n ? `<div class="unav ${n.arrived ? "ok" : ""}"><div class="unav-arrow">${n.arrived ? "📍" : `<svg viewBox="0 0 40 40" style="transform:rotate(${n.relative != null ? n.relative : n.bearing}deg)"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#ffd84d" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`}</div>
+      <div class="grow"><div class="unav-d">${n.arrived ? "Jesteś na miejscu" : (n.meters >= 1000 ? (n.meters / 1000).toFixed(1).replace(".", ",") + " km" : n.meters + " m")}</div>
+      <div class="unav-t">${n.arrived ? "Kliknij „Jestem na miejscu”" : n.relative != null ? urbTurn(n.relative) : "Jedź na " + esc(n.compass)}</div><div class="unav-a">📍 ${esc(n.target)}</div></div><span class="unav-live">🎮 LIVE</span></div>` : "")
+    + (j.status === "holuje" ? `<div class="rd-meter big"><span>🚛 HOLOWANIE · LIVE</span><b>${km2(j.tow_km)} km</b><small>${zl(j.pay.km_fee)} za kilometry</small></div>` : "")
+    + `<div class="rd-pay"><div><span>Zlecenie</span><b>${zl(j.pay.base)}</b></div><div><span>Kilometry</span><b>${zl(j.pay.km_fee)}</b></div><div><span>Premia miasta</span><b>${zl(j.pay.bonus)}</b></div><div class="t"><span>Zarobisz</span><b>${zl(j.pay.total)}</b></div></div>`;
+}
+function rdWork(box, d) {
+  const st = d.stats, j = d.job;
+  box.innerHTML = `<div class="kb-stats"><div><b>${st.jobs}</b><span>zleceń</span></div><div><b class="kb-up">${zl(st.earned)}</b><span>zarobione</span></div><div><b>${km2(st.snow_km)}</b><span>km odśnieżone</span></div></div>
+    <div class="lbl">❄️ Odśnieżanie</div>
+    <div class="card rd-snow">${d.shift ? `<div id="rdShift"></div><button class="btn sec" id="rdShiftT">⏹️ Zakończ zmianę i wypłać</button>`
+      : `<p class="hint" style="margin:0 0 8px">Płacimy <b>${zl(d.rates.snow_km)} za każdy kilometr</b> przejechany pługiem w grze (drużyna DOT). Bot liczy trasę sam${d.in_game ? ` · jesteś w drużynie <b>${esc(d.team)}</b>` : " · wejdź do gry ER:LC"}.</p>
+        <button class="btn rd-go" id="rdShiftT">❄️ Zacznij odśnieżać</button>`}</div>
+    ${j ? `<div class="lbl">Twoje zlecenie</div><div class="card rd-order"><div class="urb-catline rd-cat">${j.emoji} ${esc(j.kind_name)}${j.source === "gra" ? " · 🎮 Z GRY" : ""}</div>
+        <div class="rd-st">${esc(j.status_text)}</div>${rdSteps(j.status)}<div class="rd-place">📍 ${esc(j.place.replace(/^📍\s*/, ""))}</div>${j.note ? `<p class="hint">📝 ${esc(j.note)}</p>` : ""}
+        <div class="urb-who"><div class="av">🧍</div><div class="grow"><b>${esc(j.caller || "Zgłaszający")}</b><div class="t2">${j.source === "gra" ? "Zgłoszenie z gry ER:LC" : "Zlecający"}</div></div>
+          ${j.caller_number ? `<button class="ibtn" data-rdcall="${esc(j.caller_number)}">📞</button>` : ""}</div>
+        <div id="rdLive"></div>
+        ${j.status === "przyjete" ? `<button class="btn" data-rds="na_miejscu">📍 Jestem na miejscu</button>` : ""}
+        ${j.status === "na_miejscu" && j.tow ? `<button class="btn" data-rds="holuje">🚛 Zaczynam holowanie (licznik km)</button>` : ""}
+        ${["na_miejscu", "holuje"].includes(j.status) ? `<button class="btn ${j.status === "holuje" || !j.tow ? "" : "sec"}" id="rdFin">✅ Zakończ i odbierz zapłatę</button>` : ""}</div>` : ""}
+    <div class="lbl">Zlecenia czekające (${d.open.length})</div>
+    ${d.open.map(o => `<div class="card urb-job"><div class="urb-catline rd-cat">${o.emoji} ${esc(o.kind_name)}${o.source === "gra" ? " · 🎮 Z GRY" : ""}</div>
+      <div class="rd-place">📍 ${esc(o.place.replace(/^📍\s*/, ""))}</div>${o.note ? `<p class="hint" style="margin:6px 0 0">📝 ${esc(o.note)}</p>` : ""}
+      <div class="urb-jf"><span>🧍 ${esc(o.caller || "–")} · ${ago(o.created_at)}</span><b class="kb-up">${zl((o.source === "gra" ? d.rates.game_job : o.price) + d.rates.bonus)}${o.tow ? " + km" : ""}</b></div>
+      ${j || o.own ? "" : `<button class="btn" data-rda="${o.id}">🚛 Przyjmij zlecenie</button>`}</div>`).join("")
+      || `<div class="empty"><b>🚛</b>Brak zleceń. Dostaniesz powiadomienie, gdy ktoś wezwie pomoc.</div>`}
+    <p class="hint">💰 Stawki: holowanie ${zl(d.rates.tow_km)}/km · premia miasta ${zl(d.rates.bonus)} za każde zlecenie · zgłoszenie z gry ${zl(d.rates.game_job)} · odśnieżanie ${zl(d.rates.snow_km)}/km</p>`;
+  if (d.shift) rdShiftBox(d.shift, d.rates);
+  if (j) rdJobLive(j);
+  $("#rdShiftT", box).onclick = async () => {
+    try {
+      const r = await api("/api/drogowa/odsniezanie", {body: {on: !d.shift}});
+      if (d.shift) { sfx.ok(); toast("Odśnieżanie", `${km2(r.shift.km)} km · +${zl(r.shift.earned)} na konto`, "❄️", "#1e90ff"); }
+      else toast("Odśnieżanie", "Zmiana start! Jedź pługiem – kilometry liczą się same.", "❄️", "#1e90ff");
+      appDrogowa("praca");
+    } catch (e) { fail(e); }
+  };
+  $$("[data-rda]", box).forEach(b => b.onclick = async () => { try { await api(`/api/drogowa/${b.dataset.rda}/przyjmij`, {body: {}}); sfx.ok(); toast("Pomoc drogowa", "Zlecenie przyjęte – jedź!", "🚛", "#ffb300"); appDrogowa("praca"); } catch (e) { fail(e); appDrogowa("praca"); } });
+  $$("[data-rds]", box).forEach(b => b.onclick = async () => { try { await api(`/api/drogowa/${j.id}/status`, {body: {status: b.dataset.rds}}); appDrogowa("praca"); } catch (e) { fail(e); } });
+  const f = $("#rdFin", box);
+  if (f) f.onclick = async () => { try { const r = await api(`/api/drogowa/${j.id}/zakoncz`, {body: {}}); sfx.ok(); toast("Pomoc drogowa", `Zlecenie zakończone · +${zl(r.pay.total)}`, "💰", "#16a34a"); appDrogowa("praca"); } catch (e) { fail(e); } };
+  $$("[data-rdcall]", box).forEach(b => b.onclick = () => dial(b.dataset.rdcall));
+}
+function onRoadEvent(e) {
+  if (e.kind === "taken") { if (S.app === "drogowa") appDrogowa(); return; }
+  const titles = {new: "🚛 Nowe zlecenie", accepted: "🚛 Pomoc w drodze", na_miejscu: "🚛 Pomoc na miejscu", holuje: "🚛 Holowanie",
+    done: "✅ Zlecenie zakończone", cancelled: "Zlecenie anulowane", expired: "Brak pomocy drogowej", shift_end: "❄️ Koniec odśnieżania"};
+  if (e.kind === "new") { tone([660, 880, 660], .12); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); }
+  toast(titles[e.kind] || "Pomoc drogowa", e.text, "🚛", "#ffb300", () => { openApp("drogowa"); appDrogowa(["new", "cancelled", "shift_end"].includes(e.kind) ? "praca" : "wezwij"); });
+  if (S.app === "drogowa") appDrogowa();
+}
+
 /* ---------- Muzyka: prawdziwe stacje radiowe (najpierw krakowskie) ---------- */
 const STATIONS = [
   {id: "rmffm", name: "RMF FM", tag: "Kraków · hity", color: "#f5a623", icon: "📻", url: "https://rs202-krk.rmfstream.pl/rmf_fm", krk: true},
@@ -2812,7 +2942,7 @@ async function afterSwitch(profile) {
 }
 
 const APPS_FN = {
-  bank: appBank, mobywatel: appMobywatel, muzyka: appMuzyka, urban: () => appUrban(), krakbet: () => appKrakbet(), telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
+  bank: appBank, mobywatel: appMobywatel, muzyka: appMuzyka, urban: () => appUrban(), drogowa: () => appDrogowa(), krakbet: () => appKrakbet(), telefon: () => appTelefon(), sms: appSms, krakchat: appKrakchat, policja: () => appPolicja(), eremiza: appEremiza, pogoda: appPogoda, krakgram: () => { kgTab = "feed"; appKrakgram(); }, radio: appRadio,
   aparat: appAparat, galeria: appGaleria, mapa: appMapa, "112": app112, ustawienia: appUstawienia,
   golab: () => window.KRKGames.golab(appShell("Gołąb Hop", {bg: "#000"})), golebie: () => window.KRKGames.golebie(appShell("Wściekłe Gołębie", {bg: "#000"})),
   snake: () => window.KRKGames.snake(appShell("Snake", {bg: "#000"})), saper: () => window.KRKGames.saper(appShell("Saper", {bg: "#11151c"})),
@@ -2853,6 +2983,8 @@ function connectWs() {
       if (Date.now() - (S.switchAt || 0) > 8000 && (!S.me || S.me.number !== e.number)) { refreshMe(); toast("Zmiana postaci", `Telefon przełączony na ${e.name} · ${fmt(e.number)}`, "🦅", "#dc143c"); }
     } else if (e.type === "taxi") {
       onTaxiEvent(e);
+    } else if (e.type === "drogowa") {
+      onRoadEvent(e);
     } else if (e.type === "bet") {
       const b = e.bet, title = b.status === "won" ? "✅ Kupon wygrany!" : b.status === "lost" ? "❌ Kupon przegrany" : "↩️ Zwrot stawki";
       const txt = `${b.team_a} ${b.score_a ?? ""}:${b.score_b ?? ""} ${b.team_b} · ` + (b.status === "won" ? `+${zl(b.payout)}` : b.status === "lost" ? `−${zl(b.amount)}` : `${zl(b.payout)} wraca`);

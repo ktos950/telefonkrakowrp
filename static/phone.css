@@ -744,3 +744,29 @@ body.full input,body.full textarea,body.full select{font-size:16px !important}
 .gps-cal b{font-size:14px}
 .gps-cal .row2{display:flex;gap:6px;margin-top:8px}
 .gps-cal .row2 .btn{margin:0;padding:8px;font-size:12px}
+
+/* Pomoc drogowa */
+.rd .bar{background:linear-gradient(90deg,#1a1205,#2a1a05)}
+.rd-logo{font-weight:800}.rd-logo b{color:#ffb300;margin-left:3px}
+.rd-hero{display:flex;flex-direction:column;padding:16px;border-radius:18px;margin-bottom:10px;color:#fff;background:repeating-linear-gradient(135deg,#ffb300 0 14px,#1a1205 14px 28px);position:relative;overflow:hidden}
+.rd-hero::before{content:"";position:absolute;inset:6px;border-radius:14px;background:#1a1205ee}
+.rd-hero b,.rd-hero span{position:relative}.rd-hero b{font-size:18px}.rd-hero span{font-size:12px;color:#ffd27a;margin-top:2px}
+.rd-k.on{border-color:#ffb300;background:#ffb30018}.rd-k i{color:#ffb300}
+.rd-cat{background:#ffb30022;color:#ffb300}
+.rd-go{background:linear-gradient(135deg,#ffb300,#e65100)!important;color:#1a1205!important;font-weight:800}
+.rd-st{font-size:17px;font-weight:800;margin-bottom:6px}
+.rd-place{font-size:13px;font-weight:600;margin:8px 0 4px}
+.rd-meter{display:flex;flex-direction:column;gap:2px;padding:12px;border-radius:14px;margin:8px 0;background:linear-gradient(135deg,#0d1b2a,#13314f);border:1px solid #1e90ff55;color:#fff}
+.rd-meter span{font-size:11px;font-weight:800;letter-spacing:.06em;color:#7cc4ff}
+.rd-meter b{font-size:22px;font-family:ui-monospace,Consolas,monospace;color:#7fffb0}
+.rd-meter.big b{font-size:30px}
+.rd-meter small{font-size:11px;color:#a9c3dd}
+.rd-row{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0}
+.rd-row div{display:flex;flex-direction:column;align-items:center;padding:6px;border-radius:10px;background:#ffffff10}
+.rd-row b{font-size:15px!important;color:#fff!important}.rd-row small{font-size:10px}
+.rd-pay{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
+.rd-pay div{display:flex;flex-direction:column;padding:8px 10px;border-radius:12px;background:#ffffff0d;font-size:11px;color:var(--mute)}
+.rd-pay b{font-size:15px;color:var(--fg,#fff)}
+.rd-pay .t{background:#16a34a22;border:1px solid #16a34a66}.rd-pay .t b{color:#4ade80}
+.rd-snow{background:linear-gradient(160deg,#0f2742,#0a1626)}
+.rd-steps i.on{background:#ffb300}
