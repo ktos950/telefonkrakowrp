@@ -733,3 +733,14 @@ body.full input,body.full textarea,body.full select{font-size:16px !important}
 .pc-d{min-width:56px;font-weight:900;color:#ffd84d;font-variant-numeric:tabular-nums}
 .pc-send{width:auto!important;padding:6px 10px!important;font-size:12px!important;margin:0!important}
 .pol-units{padding:8px 12px}
+
+.umap-car.live{filter:drop-shadow(0 0 6px #22c55e) drop-shadow(0 2px 3px #000a);transition:left 2.8s linear,top 2.8s linear}
+.umap-pt.me.live{background:#22c55e;border-color:#fff;font-size:13px;transition:left 2.8s linear,top 2.8s linear}
+.gps-me{position:absolute;transform:translate(-50%,-50%);width:18px;height:18px;border-radius:50%;background:#1e90ff;border:3px solid #fff;box-shadow:0 0 0 6px #1e90ff44,0 2px 6px #000a;transition:left 2.8s linear,top 2.8s linear;z-index:3}
+.gps-bar{position:absolute;left:10px;right:62px;top:104px;z-index:5;display:flex;gap:8px;align-items:center;padding:8px 12px;border-radius:14px;background:#0b1220e6;color:#fff;font-size:12px;box-shadow:0 4px 14px #0008}
+.gps-bar .grow{line-height:1.25}
+.gps-bar button{flex:none}
+.gps-cal{position:absolute;left:10px;right:10px;bottom:84px;z-index:6;padding:12px;border-radius:16px;background:#0b2a5bf2;color:#fff;font-size:12px;box-shadow:0 6px 18px #000a}
+.gps-cal b{font-size:14px}
+.gps-cal .row2{display:flex;gap:6px;margin-top:8px}
+.gps-cal .row2 .btn{margin:0;padding:8px;font-size:12px}

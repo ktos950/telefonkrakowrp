@@ -666,13 +666,44 @@ function appMapa() {
   const apply = () => { img.style.transform = `translate(${tx}px,${ty}px) scale(${s})`; drawPins(); };
   const fit = () => { const r = mw.getBoundingClientRect(); s = Math.min(r.width / W, r.height / H) * .98; tx = (r.width - W * s) / 2; ty = (r.height - W * s * H / W) / 2 - 40; apply(); };
   const zoomAt = (f, cx, cy) => { const ns = Math.max(.12, Math.min(3, s * f)); tx = cx - (cx - tx) * ns / s; ty = cy - (cy - ty) * ns / s; s = ns; apply(); };
-  let taxis = [];
+  let taxis = [], me = null, gps = null, cal = false, followed = false;
   function drawPins() {
+    if (!$("#pins")) return;
     $("#pins").innerHTML = taxis.map(c => `<div class="umap-car ${c.busy ? "busy" : ""} ${c.mine ? "mine" : ""}" style="left:${tx + c.x * W * s}px;top:${ty + c.y * H * s}px">🚕</div>`).join("")
+      + (me && me.x != null ? `<div class="gps-me" style="left:${tx + me.x * W * s}px;top:${ty + me.y * H * s}px"></div>` : "")
       + (pin ? `<div class="pin" style="left:${tx + pin.x * W * s}px;top:${ty + pin.y * H * s}px">📍</div>` : "");
   }
-  const loadTaxis = () => api("/api/taxi/auta").then(r => { taxis = r.cars || []; drawPins(); }).catch(() => {});
-  loadTaxis(); const taxiIv = setInterval(() => { if (!$("#pins")) return clearInterval(taxiIv); loadTaxis(); }, 15000);
+  // GPS: Twoja pozycja i taksówki z gry ER:LC (co 4 s)
+  app.insertAdjacentHTML("beforeend", `<div class="gps-bar" id="gpsBar" hidden></div><div class="gps-cal" id="gpsCal" hidden></div>`);
+  const bar = () => {
+    const b = $("#gpsBar"); if (!b || !gps) return;
+    if (!gps.api) { b.hidden = true; return; }
+    b.hidden = false;
+    const calBtn = gps.can_calibrate ? `<button class="ibtn" id="gpsCalBtn" title="Kalibracja GPS">🛠️</button>` : "";
+    if (!gps.calibrated) b.innerHTML = `<span>🛰️</span><div class="grow"><b>GPS jeszcze nie działa</b><br>Mapa nie jest skalibrowana z grą${gps.can_calibrate ? " – kliknij 🛠️" : " (robi to administracja)"}.</div>${calBtn}`;
+    else if (!gps.in_game) b.innerHTML = `<span>🛰️</span><div class="grow"><b>GPS gotowy</b><br>Wejdź do gry ER:LC, a zobaczysz się na mapie.</div>${calBtn}`;
+    else b.innerHTML = `<span>🔵</span><div class="grow"><b>Jesteś tutaj</b><br>${esc(gps.me.where || "")}</div>${me && me.x != null ? `<button class="ibtn" id="gpsGo" title="Pokaż mnie">🎯</button>` : ""}${calBtn}`;
+    if ($("#gpsGo")) $("#gpsGo").onclick = () => center(me);
+    if ($("#gpsCalBtn")) $("#gpsCalBtn").onclick = () => { cal = !cal; calPanel(); };
+  };
+  const center = p => { const r = mw.getBoundingClientRect(); s = Math.max(s, .55); tx = r.width / 2 - p.x * W * s; ty = r.height / 2 - 40 - p.y * H * s; apply(); };
+  const calPanel = () => {
+    const c = $("#gpsCal"); if (!c) return;
+    c.hidden = !cal;
+    if (!cal) return;
+    c.innerHTML = `<b>🛠️ Kalibracja GPS</b><div style="margin-top:4px">1. Stań w grze w charakterystycznym miejscu (skrzyżowanie, róg budynku).<br>2. Stuknij <b>dokładnie to miejsce</b> na mapie.<br>Zrób tak w 3–5 miejscach daleko od siebie (rogi mapy).</div>
+      <div style="margin-top:6px">Punkty: <b>${gps ? gps.points : 0}</b>${gps && gps.calibrated ? " · ✅ GPS działa" : " · potrzeba min. 2, najlepiej 4"}</div>
+      <div class="row2"><button class="btn sec" id="calUndo">↩️ Cofnij punkt</button><button class="btn sec" id="calClear">🗑️ Od nowa</button><button class="btn" id="calEnd">Gotowe</button></div>`;
+    $("#calUndo").onclick = async () => { try { await api("/api/gps/reset", {body: {last: true}}); await loadGps(); calPanel(); } catch (e) { fail(e); } };
+    $("#calClear").onclick = async () => { if (!confirm("Usunąć wszystkie punkty kalibracji?")) return; try { await api("/api/gps/reset", {body: {}}); await loadGps(); calPanel(); } catch (e) { fail(e); } };
+    $("#calEnd").onclick = () => { cal = false; calPanel(); };
+  };
+  const loadGps = () => api("/api/gps").then(r => {
+    gps = r; taxis = r.taxis || []; me = r.me && r.me.x != null ? r.me : null;
+    if (me && !followed) { followed = true; setTimeout(() => { s = Math.max(s, .55); center(me); }, 400); }
+    bar(); drawPins();
+  }).catch(() => {});
+  loadGps(); const taxiIv = setInterval(() => { if (!$("#pins")) return clearInterval(taxiIv); loadGps(); }, 4000);
   img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; fit(); };
   if (img.complete && img.naturalWidth) { W = img.naturalWidth; H = img.naturalHeight; fit(); }
   let drag = null, moved = false;
@@ -685,6 +716,16 @@ function appMapa() {
   };
   mw.onpointerup = e => {
     mw.style.cursor = "grab";
+    if (drag && !moved && cal) {  // kalibracja: stuknięte miejsce = gdzie stoisz w grze
+      const r = mw.getBoundingClientRect(), x = (e.clientX - r.left - tx) / (W * s), y = (e.clientY - r.top - ty) / (H * s);
+      drag = null;
+      if (x < 0 || x > 1 || y < 0 || y > 1) return;
+      api("/api/gps/punkt", {body: {x: +x.toFixed(4), y: +y.toFixed(4)}}).then(async res => {
+        toast("GPS", `Punkt ${res.points}: ${res.where}${res.error != null ? ` · błąd ${String(res.error).replace(".", ",")}%` : ""}`, "🛰️", "#1e90ff");
+        await loadGps(); calPanel();
+      }).catch(fail);
+      return;
+    }
     if (drag && !moved) {
       const r = mw.getBoundingClientRect();
       pin = {x: (e.clientX - r.left - tx) / (W * s), y: (e.clientY - r.top - ty) / (H * s)};
@@ -2284,7 +2325,8 @@ function urbMap(el, o = {}) {
   const frame = () => {
     const cw = box.clientWidth, ch = box.clientHeight; if (!cw) return;
     const pts = [...(o.points || [])];
-    if (o.ride) { const cp = urbCarPos(o.ride); if (cp) pts.push(cp.pos); if (o.ride.start_x != null && o.ride.status === "jedzie") pts.push({x: o.ride.start_x, y: o.ride.start_y}); }
+    if (o.gps) { if (o.gps.car) pts.push(o.gps.car); if (o.gps.passenger) pts.push(o.gps.passenger); }
+    else if (o.ride) { const cp = urbCarPos(o.ride); if (cp) pts.push(cp.pos); if (o.ride.start_x != null && o.ride.status === "jedzie") pts.push({x: o.ride.start_x, y: o.ride.start_y}); }
     if (o.focusCars && o.cars) pts.push(...o.cars);
     const fitS = Math.min(cw / MAP_W, ch / MAP_H);
     if (!view) {
@@ -2304,14 +2346,17 @@ function urbMap(el, o = {}) {
     for (const q of o.points || []) { const [x, y] = P(q); html += `<div class="umap-pt ${q.kind}" style="left:${x}px;top:${y}px">${q.kind === "a" ? "A" : q.kind === "b" ? "B" : "🚕"}</div>`; }
     if (o.ride) {
       const r = o.ride, A = r.pickup_x != null ? {x: r.pickup_x, y: r.pickup_y} : null, B = r.dest_x != null ? {x: r.dest_x, y: r.dest_y} : null;
-      const cp = urbCarPos(r);
-      if (cp && A) {
-        const legEnd = r.status === "w_trasie" ? B : A;
+      const live = o.gps && o.gps.car, lp = o.gps && o.gps.passenger;
+      const cp = live ? {pos: o.gps.car, left: 0} : urbCarPos(r);
+      if (lp && r.status !== "w_trasie") { const [x, y] = P(lp); html += `<div class="umap-pt me live" style="left:${x}px;top:${y}px">🧍</div>`; }
+      if (cp && (A || live)) {
+        const legEnd = r.status === "w_trasie" ? B : (lp || A);
         if (legEnd) { const [x1, y1] = P(cp.pos), [x2, y2] = P(legEnd); line += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="leg"/>`; }
         if (r.status !== "w_trasie" && B) { const [x1, y1] = P(A), [x2, y2] = P(B); line += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="next"/>`; }
-        const [cx, cy] = P(cp.pos); html += `<div class="umap-car ride" style="left:${cx}px;top:${cy}px">🚕</div>`;
+        const [cx, cy] = P(cp.pos); html += `<div class="umap-car ride ${live ? "live" : ""}" style="left:${cx}px;top:${cy}px">🚕</div>`;
         const eta = $(".umap-eta", box);
-        if (eta) { eta.hidden = false; eta.innerHTML = r.status === "jedzie" ? (o.driver ? (cp.left > 15 ? `🚕 Do pasażera <b>${urbClock(cp.left)}</b>` : "🚕 Prawie u pasażera") : cp.left > 15 ? `🚕 Kierowca za <b>${urbClock(cp.left)}</b>` : "🚕 Kierowca zaraz będzie") : r.status === "na_miejscu" ? (o.driver ? "📍 Czekasz na pasażera" : "📍 Kierowca czeka na miejscu") : cp.left > 10 ? `🏁 Do celu ok. <b>${urbClock(cp.left)}</b>` : "🏁 Prawie na miejscu"; }
+        if (eta && live) { eta.hidden = false; eta.innerHTML = o.gps.label || "🛰️ GPS na żywo"; }
+        else if (eta) { eta.hidden = false; eta.innerHTML = r.status === "jedzie" ? (o.driver ? (cp.left > 15 ? `🚕 Do pasażera <b>${urbClock(cp.left)}</b>` : "🚕 Prawie u pasażera") : cp.left > 15 ? `🚕 Kierowca za <b>${urbClock(cp.left)}</b>` : "🚕 Kierowca zaraz będzie") : r.status === "na_miejscu" ? (o.driver ? "📍 Czekasz na pasażera" : "📍 Kierowca czeka na miejscu") : cp.left > 10 ? `🏁 Do celu ok. <b>${urbClock(cp.left)}</b>` : "🏁 Prawie na miejscu"; }
       } else if (A && B) { const [x1, y1] = P(A), [x2, y2] = P(B); line += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="next"/>`; }
       if (A) { const [x, y] = P(A); html += `<div class="umap-pt a" style="left:${x}px;top:${y}px">A</div>`; }
       if (B) { const [x, y] = P(B); html += `<div class="umap-pt b" style="left:${x}px;top:${y}px">B</div>`; }
@@ -2355,7 +2400,7 @@ function urbRideCard(r, asDriver) {
   return `<div class="card urb-ride"><div class="urb-st">${r.status === "szuka" ? `<div class="urb-radar"></div>` : ""}<b>${esc(asDriver ? {jedzie: "Jedź po pasażera", na_miejscu: "Czekasz na pasażera", w_trasie: "Wieziesz pasażera"}[r.status] || r.status_text : r.status_text)}</b>
       ${r.status === "jedzie" && !asDriver ? `<span>Będzie za ok. ${r.eta} min</span>` : ""}</div>
     ${["jedzie", "na_miejscu", "w_trasie"].includes(r.status) ? `<div class="urb-nav" data-urbnav="${r.id}" hidden></div>` : ""}
-    ${r.pickup_x != null ? `<div class="urb-mapbox" data-urbmap="${r.id}"></div>` : ""}
+    ${r.pickup_x != null || (S.urb && S.urb.gps_ready && r.driver_id) ? `<div class="urb-mapbox" data-urbmap="${r.id}"></div>` : ""}
     <div class="urb-catline">${r.cat_emoji || "🚗"} ${esc(r.cat_name || "Urban X")}</div>
     <div class="urb-steps">${URB_STEPS.slice(0, 4).map((s, i) => `<i class="${i <= idx ? "on" : ""}"></i>`).join("")}</div>
     <div class="urb-route"><div><span class="urb-dot a"></span>${esc(r.pickup)}</div><div><span class="urb-dot b"></span>${esc(r.dest)}</div></div>
@@ -2368,8 +2413,10 @@ function urbRideCard(r, asDriver) {
       : r.status === "na_miejscu" ? `<button class="btn" data-ust="w_trasie">🚕 Pasażer w aucie</button>` : `<button class="btn urb-go" id="uFin">🏁 Zakończ kurs · ${zl(r.price)}</button>`)
       : (["szuka", "jedzie", "na_miejscu"].includes(r.status) ? `<button class="btn sec urb-cancel" id="uCancel">Anuluj kurs</button>` : "")}</div></div>`;
 }
-function urbNav(el, asDriver) {
-  // Strzałka do pasażera z prawdziwych pozycji w ER:LC (API serwera)
+function urbNav(el, asDriver, ride, mh, anchor) {
+  // Na żywo co 3 s: status kursu (bez odświeżania strony), GPS z gry na mapie, strzałka i taksometr
+  el = el || document.createElement("div");
+  let seen = false;
   const draw = n => {
     if (n && n.status === "w_trasie") {
       const m = n.meter;
@@ -2396,8 +2443,23 @@ function urbNav(el, asDriver) {
           <div class="unav-a">📍 Jest na: <b>${esc(n.driver_at)}</b></div></div><span class="unav-live">🎮 LIVE</span></div>`;
   };
   const load = async () => {
-    if (!el.isConnected) return clearInterval(iv);
-    try { draw((await api("/api/taxi/nawigacja")).nav); } catch (e) { /* bez nawigacji */ }
+    if (!anchor.isConnected) return clearInterval(iv);
+    let n;
+    try { n = (await api("/api/taxi/nawigacja")).nav; } catch (e) { return; }
+    if (!anchor.isConnected) return clearInterval(iv);
+    if (ride && (!n || n.ride !== ride.id || n.status !== ride.status)) {  // kurs zmienił się – przerysuj sam
+      clearInterval(iv);
+      if (S.app === "urban") appUrban();
+      return;
+    }
+    if (mh) {
+      const g = n.gps;
+      const label = g && g.driver ? (n.available && ride.status === "jedzie" ? `🛰️ GPS · <b>${n.meters >= 1000 ? (n.meters / 1000).toFixed(1).replace(".", ",") + " km" : n.meters + " m"}</b> ${asDriver ? "do pasażera" : "od Ciebie"}`
+        : ride.status === "w_trasie" ? "🛰️ GPS · w trasie" : "🛰️ GPS na żywo") : null;
+      mh.redraw({gps: g && g.driver ? {car: g.driver, passenger: g.passenger, label} : null, reset: !!(g && g.driver && !seen)});
+      if (g && g.driver) seen = true;
+    }
+    draw(n);
   };
   const iv = setInterval(load, 3000); load();
 }
@@ -2409,9 +2471,9 @@ function urbTurn(rel) {
 }
 function urbBindRide(box, r, asDriver) {
   const nv = $(`[data-urbnav="${r.id}"]`, box);
-  if (nv) urbNav(nv, asDriver);
   const mb = $(`[data-urbmap="${r.id}"]`, box);
-  if (mb) urbMap(mb, {ride: r, driver: asDriver, cars: r.status === "szuka" ? (S.urb.cars || []).filter(c => !c.busy) : [], height: 200});
+  const mh = mb ? urbMap(mb, {ride: r, driver: asDriver, cars: r.status === "szuka" ? (S.urb.cars || []).filter(c => !c.busy) : [], height: 220}) : null;
+  urbNav(nv, asDriver, r, mh, box.firstElementChild || box);
   $$("[data-ucall]", box).forEach(b => b.onclick = () => dial(b.dataset.ucall));
   $$("[data-usms]", box).forEach(b => b.onclick = () => openThread(b.dataset.usms));
   if ($("#uCancel", box)) $("#uCancel", box).onclick = async () => {
@@ -2506,13 +2568,31 @@ function urbDriver(box, d) {
     try { await api(`/api/taxi/${b.dataset.acc}/przyjmij`, {body: {eta: +b.dataset.eta}}); sfx.ok(); toast("Urban RP", "Kurs przyjęty – jedź po pasażera!", "🚕", "#f5c518"); appUrban("kierowca"); } catch (e) { fail(e); appUrban("kierowca"); }
   });
   if (d.job) urbBindRide(box, d.job, true);
-  else if ($("#uPosMap", box)) {
+  else {
+    const sig = d.open.map(r => r.id).join(",");
+    const anchor = box.firstElementChild;
+    const iv = setInterval(async () => {
+      if (!anchor || !anchor.isConnected || S.app !== "urban") return clearInterval(iv);
+      try {
+        const x = await api("/api/taxi");
+        if (!anchor.isConnected) return clearInterval(iv);
+        if (x.open.map(r => r.id).join(",") !== sig || !!x.job !== !!d.job) { clearInterval(iv); appUrban("kierowca"); return; }
+        const mine = (x.cars || []).find(c => c.mine && c.gps);
+        if (mine && window._urbPm) window._urbPm.redraw({points: [{x: mine.x, y: mine.y, kind: "me"}, ...(window._urbJobs || [])]});
+      } catch (e) { /* spróbujemy za chwilę */ }
+    }, 5000);
+  }
+  if (!d.job && $("#uPosMap", box)) {
     const setPos = async (x, y) => {
       try { await api("/api/taxi/pozycja", {body: {x, y}}); m.pos = {x, y}; pm.redraw({points: [{x, y, kind: "me"}, ...jobs]}); toast("Urban RP", "Pozycja: okolice " + nearestPlace(x, y).name, "📍", "#f5c518"); }
       catch (e) { fail(e); }
     };
     const jobs = d.open.filter(r => r.pickup_x != null).map(r => ({x: r.pickup_x, y: r.pickup_y, kind: "a"}));
-    const pm = urbMap($("#uPosMap", box), {points: [...(m.pos ? [{...m.pos, kind: "me"}] : []), ...jobs], onPick: setPos, height: 200});
+    const gpsMe = (d.cars || []).find(c => c.mine && c.gps);
+    const start = gpsMe ? {x: gpsMe.x, y: gpsMe.y} : m.pos;
+    const pm = urbMap($("#uPosMap", box), {points: [...(start ? [{...start, kind: "me"}] : []), ...jobs], onPick: gpsMe ? null : setPos, height: 200});
+    window._urbPm = pm; window._urbJobs = jobs;
+    if (gpsMe) { $("#uPosPl", box).closest(".urb-in").remove(); $(".urb-pos .hint", box).innerHTML = "🛰️ <b>GPS z gry działa</b> – Twoja taksówka jest na mapie tam, gdzie jesteś w ER:LC."; }
     $("#uPosPl", box).onchange = () => { const q = placeXY($("#uPosPl", box).value); if (q) { setPos(q.x, q.y); pm.redraw({reset: true}); } };
   }
 }
