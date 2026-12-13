@@ -1239,7 +1239,7 @@ function callCard(c) {
     if (c.status === "przyjete" && (PD.dispatcher || (mine && c.patrol_id === mine.id))) btns += `<button class="btn sec" data-done="${c.id}">✅ Zakończ</button>`;
   }
   return `<div class="pol-call" style="--c:${stc}">
-    <div class="pc-h"><span class="pc-st">${stn}</span>${c.priority === "pilny" ? `<span class="pc-pri">PILNE</span>` : ""}<span class="hint">#${c.id} · ${hm(c.created_at)}</span></div>
+    <div class="pc-h"><span class="pc-st">${stn}</span>${c.source === "gra" ? `<span class="pol-src">🎮 Z GRY</span>` : ""}${c.priority === "pilny" ? `<span class="pc-pri">PILNE</span>` : ""}<span class="hint">#${c.id} · ${hm(c.created_at)}</span></div>
     <div class="pc-place">📍 ${esc(c.place)}</div><div class="pc-what">${esc(c.what)}</div>
     <div class="hint">☎️ ${esc(c.caller_name || "—")}${c.caller_phone ? " · " + fmt(c.caller_phone) : ""}${c.patrol ? ` · 🚓 <b>${esc(c.patrol)}</b>` : ""}</div>
     ${c.note ? `<div class="hint">📝 ${esc(c.note)}</div>` : ""}
@@ -1367,9 +1367,10 @@ function polKartoteka(el) {
   $("#kgo").onclick = search; $("#kq").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); search(); } };
   const plate = async () => {
     try {
-      const v = (await api("/api/policja/pojazd?plate=" + encodeURIComponent($("#kplate").value))).vehicle;
-      $("#kRes").innerHTML = v ? `<div class="card ${v.wanted ? "pol-wcard" : ""}"><b>🚗 ${esc(v.plate)}</b> · ${esc(v.model)}<div class="hint">Właściciel: ${esc(v.owner_name)}${v.wanted ? " · 🚨 POSZUKIWANY" : ""}</div><button class="btn sec" data-pp="${v.user_id}" style="margin-top:8px">📂 Kartoteka właściciela</button></div>`
-        : `<div class="card">❌ Brak pojazdu o tych tablicach w rejestrze.</div>`;
+      const d = await api("/api/policja/pojazd?plate=" + encodeURIComponent($("#kplate").value)), v = d.vehicle, g = d.game;
+      const gameCard = g ? `<div class="card pol-game ${g.wanted_stars ? "pol-wcard" : ""}"><div class="pol-gtag">🎮 NA ŻYWO Z GRY</div><b>🚗 ${esc(g.plate)}</b> · ${esc(g.model)}${g.color ? ` <span class="pol-color" style="background:${/^#?[0-9a-f]{6}$/i.test(g.color_hex) ? (g.color_hex[0] === "#" ? g.color_hex : "#" + g.color_hex) : "#888"}"></span> ${esc(g.color)}` : ""}<div class="hint">Właściciel: <b>${esc(g.character || g.owner)}</b>${g.character ? ` (${esc(g.owner)})` : ""} · ${g.online ? "🟢 w grze" + (g.team ? " · " + esc(g.team) : "") : "⚪ poza grą"}${g.wanted_stars ? ` · 🚨 ${"⭐".repeat(Math.min(g.wanted_stars, 5))}` : ""}</div>${g.where ? `<div class="hint">📍 ${esc(g.where)}</div>` : ""}${g.user_id ? `<button class="btn sec" data-pp="${g.user_id}" style="margin-top:8px">📂 Kartoteka właściciela</button>` : ""}</div>` : "";
+      $("#kRes").innerHTML = gameCard + (v ? `<div class="card ${v.wanted ? "pol-wcard" : ""}"><b>🚗 ${esc(v.plate)}</b> · ${esc(v.model)}<div class="hint">Rejestr KMP · właściciel: ${esc(v.owner_name)}${v.wanted ? " · 🚨 POSZUKIWANY" : ""}</div><button class="btn sec" data-pp="${v.user_id}" style="margin-top:8px">📂 Kartoteka właściciela</button></div>`
+        : g ? "" : `<div class="card">❌ Brak pojazdu o tych tablicach w rejestrze ani w grze.</div>`);
       $$("[data-pp]", el).forEach(b => b.onclick = () => openPerson(b.dataset.pp));
     } catch (e) { fail(e); }
   };
@@ -1445,7 +1446,7 @@ function showPolSos(e) {
 }
 function onPoliceEvent(e) {
   if (e.kind === "sos") { if (e.from !== S.me.user_id) showPolSos(e); }
-  else if (e.kind === "call") { tone([1000, 800, 1000], .12, "square"); toast("Nowe zgłoszenie 112", `${e.call.place} – ${e.call.what}`, "🚨", "#2f5bff", () => { S.polTab = "dysp"; openApp("policja"); }); }
+  else if (e.kind === "call") { tone([1000, 800, 1000], .12, "square"); toast(e.call.source === "gra" ? "🎮 Zgłoszenie z gry" : "Nowe zgłoszenie 112", `${e.call.place} – ${e.call.what}`, "🚨", "#2f5bff", () => { S.polTab = "dysp"; openApp("policja"); }); }
   else if (e.kind === "assigned") { tone([700, 1050, 700, 1050], .14, "square"); toast(`Dyspozytor → ${e.callsign}`, `Jedźcie: ${e.call.place} – ${e.call.what}`, "📻", "#ffcc00", () => { S.polTab = "dysp"; openApp("policja"); }); }
   else if (e.kind === "added" || e.kind === "wanted") toast("Policja", e.text, e.kind === "wanted" ? "🚨" : "🚓", "#2f5bff", () => openApp("policja"));
   if (S.app === "policja" && !$(".sheet-bg")) polReload();
@@ -2350,6 +2351,7 @@ function urbRideCard(r, asDriver) {
   const who = asDriver ? r.passenger : r.driver;
   return `<div class="card urb-ride"><div class="urb-st">${r.status === "szuka" ? `<div class="urb-radar"></div>` : ""}<b>${esc(asDriver ? {jedzie: "Jedź po pasażera", na_miejscu: "Czekasz na pasażera", w_trasie: "Wieziesz pasażera"}[r.status] || r.status_text : r.status_text)}</b>
       ${r.status === "jedzie" && !asDriver ? `<span>Będzie za ok. ${r.eta} min</span>` : ""}</div>
+    ${["jedzie", "na_miejscu"].includes(r.status) ? `<div class="urb-nav" data-urbnav="${r.id}" hidden></div>` : ""}
     ${r.pickup_x != null ? `<div class="urb-mapbox" data-urbmap="${r.id}"></div>` : ""}
     <div class="urb-catline">${r.cat_emoji || "🚗"} ${esc(r.cat_name || "Urban X")}</div>
     <div class="urb-steps">${URB_STEPS.slice(0, 4).map((s, i) => `<i class="${i <= idx ? "on" : ""}"></i>`).join("")}</div>
@@ -2363,7 +2365,37 @@ function urbRideCard(r, asDriver) {
       : r.status === "na_miejscu" ? `<button class="btn" data-ust="w_trasie">🚕 Pasażer w aucie</button>` : `<button class="btn urb-go" id="uFin">🏁 Zakończ kurs · ${zl(r.price)}</button>`)
       : (["szuka", "jedzie", "na_miejscu"].includes(r.status) ? `<button class="btn sec urb-cancel" id="uCancel">Anuluj kurs</button>` : "")}</div></div>`;
 }
+function urbNav(el, asDriver) {
+  // Strzałka do pasażera z prawdziwych pozycji w ER:LC (API serwera)
+  const draw = n => {
+    if (!n || (!n.available && !n.reason)) { el.hidden = true; return; }
+    el.hidden = false;
+    if (!n.available) { el.innerHTML = `<div class="unav-off">🛰️ ${esc(n.reason)}</div>`; return; }
+    const rot = n.relative != null ? n.relative : n.bearing;
+    const dist = n.meters >= 1000 ? (n.meters / 1000).toFixed(1).replace(".", ",") + " km" : n.meters + " m";
+    el.innerHTML = asDriver
+      ? `<div class="unav ${n.arrived ? "ok" : ""}"><div class="unav-arrow">${n.arrived ? "📍" : `<svg viewBox="0 0 40 40" style="transform:rotate(${rot}deg)"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#ffd84d" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`}</div>
+          <div class="grow"><div class="unav-d">${n.arrived ? "Jesteś na miejscu" : dist}</div>
+          <div class="unav-t">${n.arrived ? "Pasażer stoi obok Ciebie" : n.relative != null ? urbTurn(n.relative) : "Jedź na " + esc(n.compass)}</div>
+          <div class="unav-a">🧍 Pasażer: <b>${esc(n.target)}</b></div></div><span class="unav-live">🎮 LIVE</span></div>`
+      : `<div class="unav ${n.arrived ? "ok" : ""}"><div class="unav-arrow small">🚕</div><div class="grow"><div class="unav-d">${n.arrived ? "Kierowca obok Ciebie" : "Kierowca " + dist + " od Ciebie"}</div>
+          <div class="unav-a">📍 Jest na: <b>${esc(n.driver_at)}</b></div></div><span class="unav-live">🎮 LIVE</span></div>`;
+  };
+  const load = async () => {
+    if (!el.isConnected) return clearInterval(iv);
+    try { draw((await api("/api/taxi/nawigacja")).nav); } catch (e) { /* bez nawigacji */ }
+  };
+  const iv = setInterval(load, 3000); load();
+}
+function urbTurn(rel) {
+  const a = Math.abs(rel);
+  if (a < 20) return "⬆️ Jedź prosto";
+  if (a > 150) return "↩️ Zawróć";
+  return (rel > 0 ? (a < 60 ? "↗️ Lekko w prawo" : "➡️ Skręć w prawo") : (a < 60 ? "↖️ Lekko w lewo" : "⬅️ Skręć w lewo"));
+}
 function urbBindRide(box, r, asDriver) {
+  const nv = $(`[data-urbnav="${r.id}"]`, box);
+  if (nv) urbNav(nv, asDriver);
   const mb = $(`[data-urbmap="${r.id}"]`, box);
   if (mb) urbMap(mb, {ride: r, driver: asDriver, cars: r.status === "szuka" ? (S.urb.cars || []).filter(c => !c.busy) : [], height: 200});
   $$("[data-ucall]", box).forEach(b => b.onclick = () => dial(b.dataset.ucall));
@@ -2395,7 +2427,7 @@ function urbPassenger(box, d) {
   box.innerHTML = `<div class="urb-hero"><b>Dokąd jedziemy?</b><span>${d.online ? `🟢 ${d.online} ${d.online === 1 ? "kierowca" : "kierowców"} na służbie` : "🔴 Brak kierowców na służbie – zamówienie poczeka do 15 min"}</span></div>
     <div class="card"><datalist id="urbPl">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist>
       <div id="uMap" class="urb-mapbox"></div>
-      <div class="urb-in"><span class="urb-dot a"></span><input class="in" id="uFrom" list="urbPl" maxlength="60" placeholder="Skąd? (np. Rynek Główny)"></div>
+      <div class="urb-in"><span class="urb-dot a"></span><input class="in" id="uFrom" list="urbPl" maxlength="60" placeholder="Skąd? (np. Rynek Główny)"><button class="ibtn urb-gps" id="uGame" title="Tu, gdzie stoję w grze">📍</button></div>
       <div class="urb-in"><span class="urb-dot b"></span><input class="in" id="uTo" list="urbPl" maxlength="60" placeholder="Dokąd? (np. Nowa Huta)"></div>
       <div class="lbl">Kategoria</div><div class="urb-cats">${d.categories.map(c => `<button class="urb-cat" data-cat="${c.id}"><b>${c.emoji}</b><span>${esc(c.name)}</span><small>${esc(c.desc)}</small><i data-cp="${c.id}"></i></button>`).join("")}</div>
       <input class="in" id="uNote" maxlength="140" placeholder="Uwagi dla kierowcy (opcjonalnie)">
@@ -2420,11 +2452,16 @@ function urbPassenger(box, d) {
   auto();
   $("#uMinus", box).onclick = () => { pr.value = Math.max(d.min_price, (+pr.value || 0) - 5); };
   $("#uPlus", box).onclick = () => { pr.value = Math.min(d.max_price, (+pr.value || 0) + 5); };
+  let fromGame = false;
+  $("#uGame", box).onclick = () => {
+    fromGame = !fromGame; $("#uGame", box).classList.toggle("on", fromGame);
+    $("#uFrom", box).value = fromGame ? "📍 Tu, gdzie stoję w grze" : ""; $("#uFrom", box).readOnly = fromGame; auto();
+  };
   $("#uOrder", box).onclick = async () => {
     $("#uOrder", box).disabled = true;
     try {
-      const A = placeXY($("#uFrom", box).value), B = placeXY($("#uTo", box).value);
-      await api("/api/taxi/zamow", {body: {pickup: $("#uFrom", box).value, dest: $("#uTo", box).value, note: $("#uNote", box).value, price: +pr.value, category: cat,
+      const A = fromGame ? null : placeXY($("#uFrom", box).value), B = placeXY($("#uTo", box).value);
+      await api("/api/taxi/zamow", {body: {from_game: fromGame, pickup: fromGame ? "" : $("#uFrom", box).value, dest: $("#uTo", box).value, note: $("#uNote", box).value, price: +pr.value, category: cat,
         pickup_x: A && A.x, pickup_y: A && A.y, dest_x: B && B.x, dest_y: B && B.y}});
       toast("Urban RP", "Szukamy kierowcy…", "🚕", "#f5c518"); appUrban("jedz");
     } catch (e) { $("#uErr", box).textContent = e.message; $("#uOrder", box).disabled = false; }
