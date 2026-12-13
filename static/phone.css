@@ -715,3 +715,21 @@ body.full input,body.full textarea,body.full select{font-size:16px !important}
 .urb-in{position:relative}
 .urb-gps{flex:none;margin-left:6px}
 .urb-gps.on{background:#f5c518;color:#111}
+
+.umeter{padding:14px;border-radius:16px;background:linear-gradient(160deg,#111827,#0b2a5b);border:1px solid #f5c51855;color:#fff;box-shadow:0 6px 18px #0006}
+.umeter-top{display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:900;letter-spacing:.1em;color:#f5c518}
+.umeter-top .unav-live{position:static}
+.umeter-fare{font-family:ui-monospace,Consolas,monospace;font-size:38px;font-weight:900;color:#ff4d4d;text-shadow:0 0 12px #ff3b3088;margin:6px 0;letter-spacing:.04em}
+.umeter-row{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center}
+.umeter-row div{background:#ffffff12;border-radius:10px;padding:6px 0}
+.umeter-row b{display:block;font-family:ui-monospace,Consolas,monospace;font-size:16px}
+.umeter-row small{font-size:10px;opacity:.7}
+.umeter-t{font-size:11px;opacity:.75;margin-top:8px}
+
+.pc-near{margin-top:8px;padding:8px;border-radius:12px;background:#1e90ff14;border:1px solid #1e90ff33}
+.pc-near-h{font-size:10px;font-weight:900;letter-spacing:.08em;color:#60a5fa;margin-bottom:4px}
+.pc-unit{display:flex;align-items:center;gap:8px;padding:4px 0}
+.pc-unit small{display:block;font-size:11px;opacity:.7}
+.pc-d{min-width:56px;font-weight:900;color:#ffd84d;font-variant-numeric:tabular-nums}
+.pc-send{width:auto!important;padding:6px 10px!important;font-size:12px!important;margin:0!important}
+.pol-units{padding:8px 12px}

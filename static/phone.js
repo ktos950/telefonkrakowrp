@@ -1242,6 +1242,7 @@ function callCard(c) {
     <div class="pc-h"><span class="pc-st">${stn}</span>${c.source === "gra" ? `<span class="pol-src">🎮 Z GRY</span>` : ""}${c.priority === "pilny" ? `<span class="pc-pri">PILNE</span>` : ""}<span class="hint">#${c.id} · ${hm(c.created_at)}</span></div>
     <div class="pc-place">📍 ${esc(c.place)}</div><div class="pc-what">${esc(c.what)}</div>
     <div class="hint">☎️ ${esc(c.caller_name || "—")}${c.caller_phone ? " · " + fmt(c.caller_phone) : ""}${c.patrol ? ` · 🚓 <b>${esc(c.patrol)}</b>` : ""}</div>
+    ${(c.nearest || []).length ? `<div class="pc-near"><div class="pc-near-h">🛰️ Najbliżej w grze</div>${c.nearest.map((u, i) => `<div class="pc-unit"><span class="pc-d">${u.meters >= 1000 ? (u.meters / 1000).toFixed(1).replace(".", ",") + " km" : u.meters + " m"}</span><span class="grow"><b>${esc(u.callsign || u.team)}</b> ${esc(u.name)}<small>📍 ${esc(u.where)}</small></span>${i === 0 && PD.dispatcher && u.patrol_id && c.status === "nowe" ? `<button class="btn green pc-send" data-near="${c.id}:${u.patrol_id}">📻 Wyślij</button>` : ""}</div>`).join("")}</div>` : ""}
     ${c.note ? `<div class="hint">📝 ${esc(c.note)}</div>` : ""}
     ${btns ? `<div class="pc-btns">${btns}</div>` : ""}</div>`;
 }
@@ -1253,12 +1254,14 @@ function polDysp(el) {
     <div class="pol-sum"><div><b>${open.filter(c => c.status === "nowe").length}</b><span>nowe</span></div><div><b>${open.filter(c => c.status === "przyjete").length}</b><span>w realizacji</span></div>
       <div><b>${PD.patrols.length}</b><span>patroli</span></div><div><b>${PD.officers.filter(o => o.online).length}</b><span>online</span></div></div>
     ${PD.dispatcher ? `<button class="btn sec" id="newCall" style="margin-bottom:12px">➕ Nowe zdarzenie (dyspozytor)</button>` : ""}
+    ${(PD.units || []).length ? `<div class="lbl">🛰️ Jednostki w grze (${PD.units.length})</div><div class="card pol-units">${PD.units.map(u => `<div class="pc-unit"><span class="pol-src">${u.team === "Sheriff" ? "⭐" : "🚓"} ${esc(u.callsign || u.team)}</span><span class="grow"><b>${esc(u.name)}</b><small>📍 ${esc(u.where)}${u.patrol_status ? " · " + esc((PD.statuses[u.patrol_status] || "").split(" –")[0]) : " · bez patrolu w telefonie"}</small></span></div>`).join("")}</div>` : ""}
     <div class="lbl">Zgłoszenia</div>${open.map(callCard).join("") || `<div class="card hint" style="text-align:center">Brak otwartych zgłoszeń 👍</div>`}
     ${done.length ? `<div class="lbl">Zakończone</div>${done.slice(0, 8).map(callCard).join("")}` : ""}
     <div class="lbl">📻 Dziennik radiowy</div><div class="pol-log">${PD.log.map(l => `<div class="lg-${l.kind}"><i>${hm(l.created_at)}</i>${esc(l.text)}</div>`).join("") || `<p class="hint">Pusto.</p>`}</div>`;
   if ($("#goPat")) $("#goPat").onclick = () => appPolicja("patrole");
   bindPatrol(el);
   $$("[data-assign]", el).forEach(s => s.onchange = async () => { if (!s.value) return; try { await api(`/api/policja/zgloszenie/${s.dataset.assign}/przydziel`, {body: {patrol_id: +s.value}}); radioBeep(); polReload(); } catch (e) { fail(e); } });
+  $$("[data-near]", el).forEach(b => b.onclick = async () => { const [cid, pid] = b.dataset.near.split(":"); try { await api(`/api/policja/zgloszenie/${cid}/przydziel`, {body: {patrol_id: +pid}}); radioBeep(); polReload(); } catch (e) { fail(e); } });
   $$("[data-take]", el).forEach(b => b.onclick = async () => { try { await api(`/api/policja/zgloszenie/${b.dataset.take}/przydziel`, {body: {}}); radioBeep(); polReload(); } catch (e) { fail(e); } });
   $$("[data-done]", el).forEach(b => b.onclick = async () => {
     const note = prompt("Krótko: jak zakończyła się interwencja?", "") ; if (note === null) return;
@@ -2351,7 +2354,7 @@ function urbRideCard(r, asDriver) {
   const who = asDriver ? r.passenger : r.driver;
   return `<div class="card urb-ride"><div class="urb-st">${r.status === "szuka" ? `<div class="urb-radar"></div>` : ""}<b>${esc(asDriver ? {jedzie: "Jedź po pasażera", na_miejscu: "Czekasz na pasażera", w_trasie: "Wieziesz pasażera"}[r.status] || r.status_text : r.status_text)}</b>
       ${r.status === "jedzie" && !asDriver ? `<span>Będzie za ok. ${r.eta} min</span>` : ""}</div>
-    ${["jedzie", "na_miejscu"].includes(r.status) ? `<div class="urb-nav" data-urbnav="${r.id}" hidden></div>` : ""}
+    ${["jedzie", "na_miejscu", "w_trasie"].includes(r.status) ? `<div class="urb-nav" data-urbnav="${r.id}" hidden></div>` : ""}
     ${r.pickup_x != null ? `<div class="urb-mapbox" data-urbmap="${r.id}"></div>` : ""}
     <div class="urb-catline">${r.cat_emoji || "🚗"} ${esc(r.cat_name || "Urban X")}</div>
     <div class="urb-steps">${URB_STEPS.slice(0, 4).map((s, i) => `<i class="${i <= idx ? "on" : ""}"></i>`).join("")}</div>
@@ -2368,6 +2371,17 @@ function urbRideCard(r, asDriver) {
 function urbNav(el, asDriver) {
   // Strzałka do pasażera z prawdziwych pozycji w ER:LC (API serwera)
   const draw = n => {
+    if (n && n.status === "w_trasie") {
+      const m = n.meter;
+      if (!m) { el.hidden = true; return; }
+      el.hidden = false;
+      const mm = Math.floor(m.minutes), ss = Math.round((m.minutes - mm) * 60);
+      el.innerHTML = `<div class="umeter"><div class="umeter-top"><span>🚕 TAKSOMETR</span><span class="unav-live">🎮 LIVE</span></div>
+        <div class="umeter-fare">${zl(m.fare)}</div>
+        <div class="umeter-row"><div><b>${m.km.toFixed(2).replace(".", ",")}</b><small>km</small></div><div><b>${mm}:${String(ss).padStart(2, "0")}</b><small>czas</small></div><div><b>${zl(m.per_km)}</b><small>za km</small></div></div>
+        <div class="umeter-t">Start ${zl(m.start)} + ${zl(m.per_km)}/km + ${String(m.per_min).replace(".", ",")} zł/min${asDriver ? "" : " · nadwyżkę ponad zapłaconą kwotę pobierzemy na końcu"}</div></div>`;
+      return;
+    }
     if (!n || (!n.available && !n.reason)) { el.hidden = true; return; }
     el.hidden = false;
     if (!n.available) { el.innerHTML = `<div class="unav-off">🛰️ ${esc(n.reason)}</div>`; return; }
@@ -2406,7 +2420,7 @@ function urbBindRide(box, r, asDriver) {
   };
   $$("[data-ust]", box).forEach(b => b.onclick = async () => { try { await api(`/api/taxi/${r.id}/status`, {body: {status: b.dataset.ust}}); appUrban(); } catch (e) { fail(e); } });
   if ($("#uFin", box)) $("#uFin", box).onclick = async () => {
-    try { const x = await api(`/api/taxi/${r.id}/zakoncz`, {body: {}}); sfx.ok(); toast("Urban RP", `Kurs zakończony. Zarobiłeś ${zl(x.earned)} (na konto).`, "💰", "#34c759"); appUrban(); } catch (e) { fail(e); }
+    try { const x = await api(`/api/taxi/${r.id}/zakoncz`, {body: {}}); sfx.ok(); toast("Urban RP", `Kurs zakończony. Zarobiłeś ${zl(x.earned)} (na konto)${x.meter ? ` · taksometr ${String(x.meter.km).replace(".", ",")} km` : ""}.`, "💰", "#34c759"); appUrban(); } catch (e) { fail(e); }
   };
 }
 function urbPassenger(box, d) {
@@ -2432,7 +2446,7 @@ function urbPassenger(box, d) {
       <div class="lbl">Kategoria</div><div class="urb-cats">${d.categories.map(c => `<button class="urb-cat" data-cat="${c.id}"><b>${c.emoji}</b><span>${esc(c.name)}</span><small>${esc(c.desc)}</small><i data-cp="${c.id}"></i></button>`).join("")}</div>
       <input class="in" id="uNote" maxlength="140" placeholder="Uwagi dla kierowcy (opcjonalnie)">
       <div class="lbl">Cena kursu (zł)</div><div class="urb-pr"><button class="ibtn" id="uMinus">−</button><input class="in" id="uPrice" type="number" inputmode="numeric" value="40" min="${d.min_price}" max="${d.max_price}"><button class="ibtn" id="uPlus">+</button></div>
-      <p class="hint" style="margin:0 0 10px">Cena liczy się sama z trasy. Możesz dać więcej, żeby szybciej ktoś przyjął kurs. Na koncie masz ${zl(d.wallet)}.</p>
+      <p class="hint" style="margin:0 0 10px">Płacisz z góry tę kwotę. W trasie działa taksometr z gry (start 15 zł + 30 zł/km + 2 zł/min, razy kategoria) – jeśli naliczy więcej, dopłata pobierze się na końcu. Na koncie masz ${zl(d.wallet)}.</p>
       <div class="err" id="uErr"></div><button class="btn urb-go" id="uOrder">🚕 Zamów przejazd</button></div>`;
   const pr = $("#uPrice", box);
   let cat = "x";
