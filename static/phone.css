@@ -810,3 +810,9 @@ body.full input,body.full textarea,body.full select{font-size:16px !important}
 .map-code.me{background:#f5c518;color:#111;border-color:#fff;z-index:2}
 .gps-me.approx{width:40px;height:40px;background:#1e90ff55;border:2px dashed #fff;box-shadow:none}
 .zoom .ibtn.on{background:#f5c518;color:#111}
+
+/* Kod celu kursu dla kierowcy */
+.upostal.dest{background:linear-gradient(135deg,#ff5a5f,#c0262c);color:#fff;margin:0 0 8px}
+.upostal.dest.none{background:linear-gradient(135deg,#334155,#1e293b)}
+.upostal .txt{font-size:20px;font-family:inherit;text-align:center}
+.urb-kod{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:6px;background:#f5c51833;color:#ffd84d;font-size:11px;font-weight:800;font-family:ui-monospace,Consolas,monospace}
