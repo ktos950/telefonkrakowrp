@@ -19,6 +19,7 @@ const S = {me: null, wallet: {cash: 0, bank: 0}, settings: {}, unread: 0, radio:
 /* Adres bota: pusty = ta sama strona (telefon serwowany przez bota); na GitHub Pages ustawiony w static/config.js. */
 const BASE = String(window.KRP_API || "").replace(/\/+$/, "");
 const TOKEN_KEY = "krp_telefon";
+const APP_URL = "https://github.com/ktos950/telefonkrakowrp/releases/latest/download/TelefonKrakowRP.exe";
 (() => {  // link z Discorda na GitHub Pages: ...#t=TOKEN (część po # nigdy nie trafia do żadnego serwera)
   const m = location.hash.match(/^#t=([A-Za-z0-9_-]{20,64})$/);
   if (m) { localStorage.setItem(TOKEN_KEY, m[1]); history.replaceState(null, "", location.pathname + location.search); }
@@ -811,8 +812,15 @@ function appUstawienia() {
         <button class="tgl ${st.dnd ? "on" : ""}" id="sDnd"><i></i></button></div>
     </div>
     <p class="hint">Bateria, ładowarka, latarka i tryb samolotowy: kliknij pasek u góry ekranu. Przycisk z boku telefonu blokuje ekran.</p>
+    ${/KrakowRPApp/.test(navigator.userAgent) ? `<div class="card hint">💻 Używasz aplikacji na Windows – okno jest zawsze na wierzchu (także nad Robloxem). Przesuwasz je za górny pasek, rozmiar zmieniasz przyciskami －/＋ albo za róg, 👁 = przezroczystość.</div>`
+      : `<div class="lbl">💻 Aplikacja na Windows (nieobowiązkowa)</div>
+    <div class="card"><div class="set" style="margin-bottom:8px"><div class="ic" style="background:#2f6bff">📱</div><div class="grow"><b>Telefon nad Robloxem</b><div class="hint">Okienko zawsze na wierzchu, przesuwasz je i zmieniasz rozmiar. Strona działa dalej – wybierasz, czego używasz.</div></div></div>
+      <a class="btn" href="${APP_URL}" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none">⬇️ Pobierz aplikację (Windows)</a>
+      ${token() ? `<button class="btn sec" id="openApp">🔗 Mam aplikację – zaloguj ją tym telefonem</button>` : ""}
+      <p class="hint" style="margin:8px 0 0">Windows może pokazać „Nieznany wydawca” – kliknij <b>Więcej informacji → Uruchom mimo to</b>.</p></div>`}
     <div class="card hint">📱 TelefonKrakowRP · sieć Kraków RP<br>Telefon jest przypisany tylko do Ciebie. Nowy link (i wylogowanie innych urządzeń): komenda <b>/telefon nowy-link</b> na Discordzie.</div>
     <button class="btn red" id="logout">Wyloguj z tego urządzenia</button>`;
+  if ($("#openApp")) $("#openApp").onclick = () => { location.href = "krakowrp://login/" + token(); toast("Aplikacja", "Otwieram aplikację na Windows…", "💻", "#2f6bff"); };
   $("#logout").onclick = () => { localStorage.removeItem(TOKEN_KEY); if (BASE) location.reload(); else location.href = "/wyloguj"; };
   $$("[data-w]", body).forEach(b => b.onclick = () => { saveSettings({wallpaper: b.dataset.w}); $$("[data-w]", body).forEach(x => x.classList.toggle("on", x === b)); });
   $("#wCustom").onclick = () => $("#wFile").click();
