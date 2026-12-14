@@ -2611,7 +2611,7 @@ function urbKod(box) {
     const n = r.nav;
     const dist = n ? (n.meters >= 1000 ? (n.meters / 1000).toFixed(1).replace(".", ",") + " km" : n.meters + " m") : "";
     return `<div class="ukod-r ${follow === r.code ? "on" : ""}">
-      <div class="ukod-top"><div class="ukod-code">📮 ${esc(r.code)}</div>
+      <div class="ukod-top"><div class="ukod-code">📮 ${esc(r.code)}${r.manual ? `<small class="ukod-man">zaznaczony ręcznie</small>` : ""}</div>
         ${n ? `<div class="ukod-nav">${r.here || n.arrived ? "📍" : `<svg viewBox="0 0 40 40" style="transform:rotate(${n.relative != null ? n.relative : n.bearing}deg)"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#ffd84d" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`}
           <div><b>${r.here ? "Jesteś tu" : dist}</b><small>${r.here ? "w tym kodzie" : n.relative != null ? urbTurn(n.relative) : "na " + esc(n.compass)}</small></div></div>` : ""}</div>
       ${r.streets.length ? `<div class="ukod-st">🛣️ ${r.streets.map(esc).join(" · ")}</div>` : ""}
@@ -2621,7 +2621,21 @@ function urbKod(box) {
   const show = (d, q) => {
     if (!res.isConnected) return;
     if (!d.results.length) {
-      res.innerHTML = `<div class="empty" style="padding:14px"><b>📮</b>Nie znam jeszcze ${/\d/.test(q) ? "kodu " + esc(q) : "takiej ulicy"}.<br><small>Bot uczy się kodów z gry – im więcej graczy jeździ po mapie, tym więcej zna (teraz ${d.known}).</small></div>`;
+      const code = q.toUpperCase();
+      res.innerHTML = `<div class="ukod-miss"><b>📮 Kodu ${esc(code)} jeszcze nie ma w bazie</b><small>Bot uczy się kodów z gry (zna już ${d.known}). Gdy ktoś stanie w tym kodzie, od razu go zapamięta.</small></div>
+        ${d.similar.length ? `<div class="lbl" style="margin-top:10px">📍 Najbliższe znane numery – ${esc(code)} jest pewnie w ich okolicy</div>` + d.similar.map(card).join("") : ""}
+        ${d.can_mark && /^[\w-]+$/.test(code) ? `<button class="btn sec" id="uKodMark" style="margin-top:10px">📌 Wiem, gdzie jest ${esc(code)} – zaznaczę na mapie</button><div id="uKodPick"></div>` : ""}`;
+      d.similar.forEach((r, i) => { const mb = $(`[data-kodmap="${i}"]`, res); if (mb) urbMap(mb, {points: [{...r.map, kind: "b"}], height: 150}); });
+      $$("[data-follow]", res).forEach(b => b.onclick = () => { inp.value = b.dataset.follow; follow = b.dataset.follow; clearInterval(iv); iv = setInterval(() => { if (!res.isConnected) return clearInterval(iv); run(true); }, 3000); run(true); });
+      const mk = $("#uKodMark", res);
+      if (mk) mk.onclick = () => {
+        mk.hidden = true;
+        $("#uKodPick", res).innerHTML = `<p class="hint" style="margin:8px 0 4px">Stuknij na mapie miejsce kodu <b>${esc(code)}</b>:</p><div class="urb-mapbox" id="uKodPm"></div>`;
+        urbMap($("#uKodPm", res), {points: [], height: 240, onPick: async (x, y) => {
+          try { await api("/api/taxi/kod", {body: {code, x, y}}); sfx.ok(); toast("Kody pocztowe", `Zapisano kod ${code}. Gra poprawi go, gdy ktoś tam stanie.`, "📮", "#f5c518"); run(); }
+          catch (e) { fail(e); }
+        }});
+      };
       return;
     }
     const list = follow ? d.results.filter(r => r.code === follow) : d.results;
