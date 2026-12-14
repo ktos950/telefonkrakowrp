@@ -2430,6 +2430,9 @@ function urbRideCard(r, asDriver) {
     ${asDriver && r.status !== "jedzie" ? urbDestCard(r) : ""}
     ${["jedzie", "na_miejscu", "w_trasie"].includes(r.status) ? `<div class="urb-nav" data-urbnav="${r.id}" hidden></div>` : ""}
     ${asDriver && r.status === "jedzie" ? urbDestCard(r) : ""}
+    ${asDriver && ["jedzie", "na_miejscu", "w_trasie"].includes(r.status) ? `<div class="urb-tools"><button class="btn sec" data-drive>🚗 Tryb jazdy</button><button class="btn sec" data-voice>${voiceOn() ? "🔊 Głos: wł." : "🔇 Głos: wył."}</button><button class="btn sec" data-vtest title="Test głosu">▶️ Test</button></div>
+      <p class="hint urb-auto">🤖 Nie musisz klikać: gdy pasażer wsiądzie i ruszycie, taksometr ruszy sam, a gdy wysiądzie u celu – kurs zakończy się sam.</p>`
+      : !asDriver && ["jedzie", "na_miejscu", "w_trasie"].includes(r.status) ? `<div class="urb-tools"><button class="btn sec" data-voice>${voiceOn() ? "🔊 Głos: wł." : "🔇 Głos: wył."}</button><button class="btn sec" data-vtest title="Test głosu">▶️ Test</button></div>` : ""}
     ${r.pickup_x != null || (S.urb && S.urb.gps_ready && r.driver_id) ? `<div class="urb-mapbox" data-urbmap="${r.id}"></div>` : ""}
     <div class="urb-catline">${r.cat_emoji || "🚗"} ${esc(r.cat_name || "Urban X")}</div>
     <div class="urb-steps">${URB_STEPS.slice(0, 4).map((s, i) => `<i class="${i <= idx ? "on" : ""}"></i>`).join("")}</div>
@@ -2454,9 +2457,11 @@ function urbDestCard(r) {
     : `<div class="upostal dest none"><span>🏁 CEL KURSU</span><b class="txt">${esc(r.dest)}</b><small>Pasażer nie podał kodu pocztowego – zapytaj go albo wyszukaj niżej</small></div>`;
 }
 function urbNav(el, asDriver, ride, mh, anchor) {
-  // Na żywo co 3 s: status kursu (bez odświeżania strony), GPS z gry na mapie, strzałka i taksometr
+  // Na żywo co 2,5 s: status kursu (bez odświeżania strony), GPS z gry na mapie, strzałka, trasa, głos i taksometr
   el = el || document.createElement("div");
   let seen = false;
+  S.voiceSaid = S.voiceSaid || {};
+  const vs = ride ? (S.voiceSaid[ride.id] = S.voiceSaid[ride.id] || new Set()) : new Set();
   const draw = n => {
     if (n && n.status === "w_trasie") {
       const m = n.meter;
@@ -2467,6 +2472,7 @@ function urbNav(el, asDriver, ride, mh, anchor) {
         <div class="umeter-fare">${zl(m.fare)}</div>
         <div class="umeter-row"><div><b>${m.km.toFixed(2).replace(".", ",")}</b><small>km</small></div><div><b>${mm}:${String(ss).padStart(2, "0")}</b><small>czas</small></div><div><b>${zl(m.per_km)}</b><small>za km</small></div></div>
         ${asDriver && n.available ? urbArrowMini(n) + urbRoute(n.route) : ""}
+        ${!asDriver && n.available && !n.arrived ? `<div class="umeter-dest">🏁 Do celu ${mtxt(n.meters)}${n.eta ? " · " + etaTxt(n.eta) : ""}</div>` : ""}
         <div class="umeter-t">Start ${zl(m.start)} + ${zl(m.per_km)}/km + ${String(m.per_min).replace(".", ",")} zł/min${asDriver ? "" : " · nadwyżkę ponad zapłaconą kwotę pobierzemy na końcu"}</div></div>`;
       return;
     }
@@ -2479,10 +2485,12 @@ function urbNav(el, asDriver, ride, mh, anchor) {
       ? `<div class="unav ${n.arrived ? "ok" : ""}"><div class="unav-arrow">${n.arrived ? "📍" : `<svg viewBox="0 0 40 40" style="transform:rotate(${rot}deg)"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#ffd84d" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`}</div>
           <div class="grow"><div class="unav-d">${n.arrived ? "Jesteś na miejscu" : dist}</div>
           <div class="unav-t">${n.arrived ? "Pasażer stoi obok Ciebie" : n.relative != null ? urbTurn(n.relative) : "Jedź na " + esc(n.compass)}</div>
+          ${!n.arrived && n.eta ? `<div class="unav-a">⏱️ Dojazd ${etaTxt(n.eta)}${n.kmh ? ` · jedziesz ${n.kmh} km/h` : ""}</div>` : ""}
           <div class="unav-a">🧍 Pasażer: <b>${esc(n.target)}</b></div></div><span class="unav-live">🎮 LIVE</span></div>
         ${n.postal && !(ride && ride.status === "na_miejscu") ? `<div class="upostal"><span>📮 JEDŹ DO KODU</span><b>${esc(n.postal)}</b><small>${n.my_postal ? (n.my_postal === n.postal ? "✅ jesteś już w tym kodzie" : "teraz jesteś w kodzie " + esc(n.my_postal)) : ""}</small></div>` : ""}
         ${n.arrived || (ride && ride.status === "na_miejscu") ? "" : urbRoute(n.route)}`
       : `<div class="unav ${n.arrived ? "ok" : ""}"><div class="unav-arrow small">🚕</div><div class="grow"><div class="unav-d">${n.arrived ? "Kierowca obok Ciebie" : "Kierowca " + dist + " od Ciebie"}</div>
+          ${!n.arrived && n.eta ? `<div class="unav-t">⏱️ Będzie ${etaTxt(n.eta)}</div>` : ""}
           <div class="unav-a">📍 Jest na: <b>${esc(n.driver_at)}</b></div></div><span class="unav-live">🎮 LIVE</span></div>`;
   };
   const load = async () => {
@@ -2503,6 +2511,8 @@ function urbNav(el, asDriver, ride, mh, anchor) {
       if (g && g.driver) seen = true;
     }
     draw(n);
+    if (asDriver && n) voiceGuide(vs, n, n.status === "w_trasie" ? "cel" : "pas");
+    if (S.drive && ride && S.drive.ride === ride.id) S.drive.render(n);
   };
   const iv = setInterval(load, 2500); load();
 }
@@ -2523,10 +2533,99 @@ function urbRoute(r) {
     ${rest.length ? `<ol class="uroute-list">${rest.map(x => `<li><span>${urbStep(x)}</span><i>${mtxt(x.meters)}</i></li>`).join("")}</ol>` : ""}
     <div class="uroute-t">🧠 Trasa ${mtxt(r.meters)} · bot zna ${r.known} skrzyżowań i uczy się z każdej jazdy</div></div>`;
 }
+const etaTxt = s => s == null ? "" : s < 60 ? "w mniej niż minutę" : "ok. " + Math.round(s / 60) + " min";
+const VOICE_KEY = "krp_glos";
+const voiceOn = () => localStorage.getItem(VOICE_KEY) !== "0";
+function say(text) {
+  // Głosowa nawigacja po polsku (wbudowana w przeglądarkę i aplikację na Windows)
+  if (!voiceOn() || !("speechSynthesis" in window) || !text) return;
+  try {
+    const u = new SpeechSynthesisUtterance(String(text).replace(/→/g, " do ").replace(/·/g, ",").replace(/[^\p{L}\p{N}\s.,:!?%-]/gu, "").replace(/\s+/g, " ").trim());
+    u.lang = "pl-PL"; u.rate = 1.05;
+    const v = speechSynthesis.getVoices().find(x => (x.lang || "").toLowerCase().startsWith("pl"));
+    if (v) u.voice = v;
+    u.onerror = e => { if (e.error === "not-allowed" && !S.voiceWarned) { S.voiceWarned = true; toast("Głos", "Kliknij raz w telefon – przeglądarka włączy dźwięk nawigacji.", "🔊", "#1e90ff"); } };
+    speechSynthesis.speak(u);
+  } catch (e) { /* brak głosu w tym urządzeniu */ }
+}
+function voiceTest() {
+  if (!("speechSynthesis" in window)) return toast("Głos", "To urządzenie nie ma syntezy mowy.", "🔇", "#ff3b30");
+  if (!voiceOn()) localStorage.setItem(VOICE_KEY, "1");
+  const pl = speechSynthesis.getVoices().some(x => (x.lang || "").toLowerCase().startsWith("pl"));
+  say("Test głosu. Za 300 metrów skręć w prawo. Zawieź pasażera do kodu pocztowego 308.");
+  if (!pl && speechSynthesis.getVoices().length) toast("Głos", "Brak polskiego głosu. Windows: Ustawienia → Czas i język → Mowa → Dodaj głosy → Polski.", "🔊", "#f5c518");
+  else toast("Głos", "Jeśli nic nie słychać, sprawdź głośność i czy karta nie jest wyciszona.", "🔊", "#1e90ff");
+}
+function toggleVoice() {
+  const on = !voiceOn();
+  localStorage.setItem(VOICE_KEY, on ? "1" : "0");
+  if (on) say("Głosowa nawigacja włączona."); else if ("speechSynthesis" in window) speechSynthesis.cancel();
+  return on;
+}
+const VOICE_TX = {prosto: "jedź prosto", lekko_prawo: "skręć lekko w prawo", prawo: "skręć w prawo", lekko_lewo: "skręć lekko w lewo", lewo: "skręć w lewo", zawroc: "zawróć"};
+const sayDist = m => m >= 1000 ? String(Math.round(m / 100) / 10).replace(".", ",") + " kilometra" : Math.max(10, Math.round(m / 10) * 10) + " metrów";
+function voiceGuide(vs, n, leg) {
+  // Każdy komunikat mówimy raz: „za 300 metrów skręć w prawo w Oak Rd”, potem „teraz skręć…”
+  if (!n || !n.available) return;
+  const once = (k, t) => { if (vs.has(k)) return; vs.add(k); say(t); };
+  if (n.status === "na_miejscu" && leg === "pas") {
+    once("pas|wait", n.dest_postal ? `Pasażer czeka. Zawieź go do kodu pocztowego ${n.dest_postal}.` : "Pasażer czeka obok.");
+    return;
+  }
+  if (n.arrived) { once(leg + "|arr", leg === "cel" ? "Jesteś u celu." : leg === "pas" ? "Jesteś na miejscu. Pasażer czeka obok." : "Jesteś na miejscu."); return; }
+  if (leg === "cel" && n.dest_postal) once("cel|start", `Ruszamy. Jedź do kodu pocztowego ${n.dest_postal}.`);
+  const st = n.route && n.route.steps && n.route.steps[0];
+  if (st && !st.arrive) {
+    const k = `${leg}|${st.street}|${st.turn}`, act = `${VOICE_TX[st.turn] || "jedź"} w ${st.street}`;
+    if (st.meters <= 70) { vs.add(k + "|near"); vs.add(k + "|far"); once(k + "|now", "Teraz " + act + "."); }
+    else if (st.meters <= 350) { vs.add(k + "|far"); once(k + "|near", `Za ${sayDist(st.meters)} ${act}.`); }
+    else once(k + "|far", `Za ${sayDist(st.meters)} ${act}.`);
+  } else if (st && st.arrive) { if (st.meters <= 300) once(leg + "|end", `Cel za ${sayDist(st.meters)}.`); }
+  else once(leg + "|go", `Jedź na ${n.compass}. Do celu ${sayDist(n.meters)}.`);
+}
+function urbDriveOpen(r) {
+  // Tryb jazdy: duża strzałka, odległość, następny skręt i kod – do grania z telefonem obok albo w aplikacji na Windows
+  S.driveOn = r.id;
+  const old = $("#drive"); if (old) old.remove();
+  const ov = document.createElement("div");
+  ov.id = "drive"; ov.className = "drive";
+  ov.innerHTML = `<div class="drive-top"><button class="ibtn" id="dvX" title="Zamknij">✕</button><b>🚗 TRYB JAZDY</b><button class="ibtn" id="dvV" title="Głos">${voiceOn() ? "🔊" : "🔇"}</button></div>
+    <div class="drive-body" id="dvB"><div class="drive-wait">🛰️ Łączę z grą…</div></div><div class="urb-mapbox drive-map" id="dvM"></div>`;
+  $("#app").appendChild(ov);
+  const mh = urbMap($("#dvM", ov), {ride: r, driver: true, height: 170});
+  $("#dvX", ov).onclick = () => { S.driveOn = null; S.drive = null; ov.remove(); };
+  $("#dvV", ov).onclick = () => { $("#dvV", ov).textContent = toggleVoice() ? "🔊" : "🔇"; };
+  S.drive = {ride: r.id, render: n => urbDriveDraw($("#dvB", ov), n, r, mh)};
+}
+function urbDriveDraw(el, n, r, mh) {
+  if (!el || !el.isConnected || !n) return;
+  const st = n.status || r.status;
+  const code = st === "jedzie" ? n.postal : (n.dest_postal || r.dest_postal);
+  const steps = (n.route && n.route.steps) || [], s0 = steps[0], s1 = steps[1];
+  const rot = n.relative != null ? n.relative : n.bearing;
+  let big;
+  if (!n.available && st !== "na_miejscu") big = `<div class="drive-wait">🛰️ ${esc(n.reason || "Wejdź do gry ER:LC, a poprowadzę Cię")}</div>`;
+  else if (st === "na_miejscu") big = `<div class="drive-arrow ok">🧍</div><div class="drive-t">Pasażer wsiada</div><div class="drive-n">Taksometr ruszy sam, gdy razem ruszycie</div>`;
+  else if (n.arrived) big = `<div class="drive-arrow ok">${st === "w_trasie" ? "🏁" : "📍"}</div><div class="drive-d">${st === "w_trasie" ? "Jesteś u celu" : "Na miejscu"}</div>
+      <div class="drive-n">${st === "w_trasie" ? "Gdy pasażer wysiądzie, kurs zakończy się sam" : "Pasażer stoi obok Ciebie"}</div>`;
+  else big = `<div class="drive-arrow"><svg viewBox="0 0 40 40" style="transform:rotate(${rot}deg)"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#ffd84d" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg></div>
+      <div class="drive-d">${mtxt(s0 && !s0.arrive ? s0.meters : n.meters)}</div>
+      <div class="drive-t">${s0 ? urbStep(s0) : n.relative != null ? urbTurn(n.relative) : "Jedź na " + esc(n.compass)}</div>
+      ${s1 ? `<div class="drive-n">potem: ${urbStep(s1)}</div>` : ""}`;
+  el.innerHTML = big
+    + (code ? `<div class="upostal ${st === "jedzie" ? "" : "dest"}"><span>${st === "jedzie" ? "📮 JEDŹ DO KODU" : "🏁 ZAWIEŹ DO KODU"}</span><b>${esc(code)}</b></div>`
+      : st !== "jedzie" ? `<div class="upostal dest none"><span>🏁 CEL KURSU</span><b class="txt">${esc(r.dest)}</b></div>` : "")
+    + (n.available && !n.arrived && st !== "na_miejscu" ? `<div class="drive-eta">⏱️ ${etaTxt(n.eta)} · ${mtxt(n.route ? n.route.meters : n.meters)}${n.kmh ? ` · ${n.kmh} km/h` : ""}</div>` : "")
+    + (n.meter ? `<div class="drive-meter">🚕 ${zl(n.meter.fare)} · ${n.meter.km.toFixed(2).replace(".", ",")} km</div>` : "");
+  const g = n.gps;
+  if (mh) mh.redraw({gps: g && g.driver ? {car: g.driver, passenger: g.passenger, label: "🛰️ GPS na żywo"} : null, route: n.route && n.route.line || null,
+    reset: !!(g && g.driver && !mh.seen)});
+  if (mh && g && g.driver) mh.seen = true;
+}
 function urbArrowMini(n) {
   const rot = n.relative != null ? n.relative : n.bearing;
   return `<div class="unav mini ${n.arrived ? "ok" : ""}"><div class="unav-arrow small">${n.arrived ? "🏁" : `<svg viewBox="0 0 40 40" style="transform:rotate(${rot}deg)"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#ffd84d" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`}</div>
-    <div class="grow"><div class="unav-d">${n.arrived ? "Jesteś u celu" : mtxt(n.meters) + " do celu"}</div><div class="unav-t">${n.arrived ? "Zakończ kurs 🏁" : n.relative != null ? urbTurn(n.relative) : "Jedź na " + esc(n.compass)}</div></div></div>`;
+    <div class="grow"><div class="unav-d">${n.arrived ? "Jesteś u celu" : mtxt(n.meters) + " do celu"}${!n.arrived && n.eta ? `<small class="unav-eta"> · ${etaTxt(n.eta)}</small>` : ""}</div><div class="unav-t">${n.arrived ? "Zakończ kurs 🏁" : n.relative != null ? urbTurn(n.relative) : "Jedź na " + esc(n.compass)}</div></div></div>`;
 }
 function urbTurn(rel) {
   const a = Math.abs(rel);
@@ -2539,6 +2638,10 @@ function urbBindRide(box, r, asDriver) {
   const mb = $(`[data-urbmap="${r.id}"]`, box);
   const mh = mb ? urbMap(mb, {ride: r, driver: asDriver, cars: r.status === "szuka" ? (S.urb.cars || []).filter(c => !c.busy) : [], height: 220}) : null;
   urbNav(nv, asDriver, r, mh, box.firstElementChild || box);
+  if ($("[data-drive]", box)) $("[data-drive]", box).onclick = () => urbDriveOpen(r);
+  if ($("[data-voice]", box)) $("[data-voice]", box).onclick = e => { e.currentTarget.textContent = toggleVoice() ? "🔊 Głos: wł." : "🔇 Głos: wył."; };
+  if ($("[data-vtest]", box)) $("[data-vtest]", box).onclick = () => { voiceTest(); const vb = $("[data-voice]", box); if (vb) vb.textContent = "🔊 Głos: wł."; };
+  if (asDriver && S.driveOn === r.id && ["jedzie", "na_miejscu", "w_trasie"].includes(r.status)) urbDriveOpen(r);
   $$("[data-ucall]", box).forEach(b => b.onclick = () => dial(b.dataset.ucall));
   $$("[data-usms]", box).forEach(b => b.onclick = () => openThread(b.dataset.usms));
   if ($("#uCancel", box)) $("#uCancel", box).onclick = async () => {
@@ -2716,6 +2819,10 @@ function urbKod(box) {
     }
     const list = follow ? d.results.filter(r => r.code === follow) : d.results;
     res.innerHTML = (d.my_code ? `<p class="hint" style="margin:6px 0">Jesteś teraz w kodzie <b>${esc(d.my_code)}</b></p>` : "") + list.map(card).join("");
+    if (follow && list[0] && list[0].nav) {
+      const r0 = list[0];
+      voiceGuide(S.voiceKod = S.voiceKod || new Set(), {...r0.nav, available: true, arrived: !!(r0.here || r0.nav.arrived), route: r0.route}, "kod" + r0.code);
+    }
     list.forEach((r, i) => {
       const mb = $(`[data-kodmap="${i}"]`, res); if (!mb) return;
       const pts = [...(d.me_map && r.route ? [{...d.me_map, kind: "car"}] : []), {...r.map, kind: "b"}];
@@ -2739,9 +2846,12 @@ function urbKod(box) {
 function onTaxiEvent(e) {
   if (e.kind === "taken") { if (S.app === "urban" && urbTab === "kierowca") appUrban(); return; }
   const titles = {new: "🚕 Nowe zlecenie", accepted: "🚕 Kierowca przyjął kurs", na_miejscu: "🚕 Kierowca na miejscu", w_trasie: "🚕 W trasie",
-    done: "🏁 Kurs zakończony", cancelled: "Kurs anulowany", expired: "Brak kierowcy", rated: "⭐ Nowa ocena"};
+    done: "🏁 Kurs zakończony", cancelled: "Kurs anulowany", expired: "Brak kierowcy", rated: "⭐ Nowa ocena",
+    auto_start: "🚕 Taksometr ruszył sam", auto_done: "🏁 Kurs zakończony sam", left: "🚪 Pasażer wysiadł", arrived: "📍 Na miejscu"};
+  if (["new", "na_miejscu"].includes(e.kind)) say(titles[e.kind] + ". " + e.text);
+  else if (["auto_start", "auto_done", "left"].includes(e.kind)) say(e.text);
   if (e.kind === "new" || e.kind === "na_miejscu") { tone([880, 1175, 880], .12); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); }
-  toast(titles[e.kind] || "Urban RP", e.text, "🚕", "#f5c518", () => { openApp("urban"); appUrban(e.kind === "new" || e.kind === "cancelled" || e.kind === "rated" ? "kierowca" : "jedz"); });
+  toast(titles[e.kind] || "Urban RP", e.text, "🚕", "#f5c518", () => { openApp("urban"); appUrban(["new", "cancelled", "rated", "auto_start", "auto_done", "left", "arrived"].includes(e.kind) ? "kierowca" : "jedz"); });
   if (S.app === "urban") appUrban();
 }
 
