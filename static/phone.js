@@ -2427,6 +2427,7 @@ function urbNav(el, asDriver, ride, mh, anchor) {
       el.innerHTML = `<div class="umeter"><div class="umeter-top"><span>🚕 TAKSOMETR</span><span class="unav-live">🎮 LIVE</span></div>
         <div class="umeter-fare">${zl(m.fare)}</div>
         <div class="umeter-row"><div><b>${m.km.toFixed(2).replace(".", ",")}</b><small>km</small></div><div><b>${mm}:${String(ss).padStart(2, "0")}</b><small>czas</small></div><div><b>${zl(m.per_km)}</b><small>za km</small></div></div>
+        ${asDriver && n.dest_postal ? `<div class="umeter-dest">🏁 Cel: kod pocztowy <b>${esc(n.dest_postal)}</b></div>` : ""}
         <div class="umeter-t">Start ${zl(m.start)} + ${zl(m.per_km)}/km + ${String(m.per_min).replace(".", ",")} zł/min${asDriver ? "" : " · nadwyżkę ponad zapłaconą kwotę pobierzemy na końcu"}</div></div>`;
       return;
     }
@@ -2439,7 +2440,8 @@ function urbNav(el, asDriver, ride, mh, anchor) {
       ? `<div class="unav ${n.arrived ? "ok" : ""}"><div class="unav-arrow">${n.arrived ? "📍" : `<svg viewBox="0 0 40 40" style="transform:rotate(${rot}deg)"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#ffd84d" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`}</div>
           <div class="grow"><div class="unav-d">${n.arrived ? "Jesteś na miejscu" : dist}</div>
           <div class="unav-t">${n.arrived ? "Pasażer stoi obok Ciebie" : n.relative != null ? urbTurn(n.relative) : "Jedź na " + esc(n.compass)}</div>
-          <div class="unav-a">🧍 Pasażer: <b>${esc(n.target)}</b></div></div><span class="unav-live">🎮 LIVE</span></div>`
+          <div class="unav-a">🧍 Pasażer: <b>${esc(n.target)}</b></div></div><span class="unav-live">🎮 LIVE</span></div>
+        ${n.postal ? `<div class="upostal"><span>📮 JEDŹ DO KODU</span><b>${esc(n.postal)}</b><small>${n.my_postal ? (n.my_postal === n.postal ? "✅ jesteś już w tym kodzie" : "teraz jesteś w kodzie " + esc(n.my_postal)) : ""}</small></div>` : ""}`
       : `<div class="unav ${n.arrived ? "ok" : ""}"><div class="unav-arrow small">🚕</div><div class="grow"><div class="unav-d">${n.arrived ? "Kierowca obok Ciebie" : "Kierowca " + dist + " od Ciebie"}</div>
           <div class="unav-a">📍 Jest na: <b>${esc(n.driver_at)}</b></div></div><span class="unav-live">🎮 LIVE</span></div>`;
   };
@@ -2557,6 +2559,9 @@ function urbDriver(box, d) {
       <div class="card urb-pos"><div id="uPosMap" class="urb-mapbox"></div>
       <div class="urb-in"><input class="in" id="uPosPl" list="urbPl2" placeholder="…albo wpisz miejsce (np. Kazimierz)" style="margin:8px 0 0"><datalist id="urbPl2">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}</datalist></div>
       <p class="hint" style="margin:6px 0 0">${m.pos ? "Pasażerowie widzą Twoją taksówkę na mapie, gdy jesteś na służbie." : "Ustaw, gdzie jesteś – pasażerowie zobaczą Twoją taksówkę na mapie."}</p></div>`}
+    <div class="lbl">🔎 Kody pocztowe</div>
+    <div class="card ukod"><div class="ukod-in"><input class="in" id="uKodQ" inputmode="search" maxlength="20" placeholder="Wpisz kod (np. 205) albo ulicę"><button class="btn" id="uKodGo">Szukaj</button></div>
+      <div id="uKodRes"><p class="hint" style="margin:6px 0 0">Wpisz kod pocztowy z gry – pokażę, gdzie jest na mapie i jak tam dojechać.</p></div></div>
     <div class="lbl">Zlecenia czekające (${d.open.length})</div>
     ${d.open.map(r => `<div class="card urb-job"><div class="urb-catline">${r.cat_emoji} ${esc(r.cat_name)}</div><div class="urb-route"><div><span class="urb-dot a"></span>${esc(r.pickup)}</div><div><span class="urb-dot b"></span>${esc(r.dest)}</div></div>
       ${r.note ? `<p class="hint" style="margin:6px 0 0">📝 ${esc(r.note)}</p>` : ""}
@@ -2568,6 +2573,7 @@ function urbDriver(box, d) {
   $$("[data-acc]", box).forEach(b => b.onclick = async () => {
     try { await api(`/api/taxi/${b.dataset.acc}/przyjmij`, {body: {eta: +b.dataset.eta}}); sfx.ok(); toast("Urban RP", "Kurs przyjęty – jedź po pasażera!", "🚕", "#f5c518"); appUrban("kierowca"); } catch (e) { fail(e); appUrban("kierowca"); }
   });
+  urbKod(box);
   if (d.job) urbBindRide(box, d.job, true);
   else {
     const sig = d.open.map(r => r.id).join(",");
@@ -2596,6 +2602,45 @@ function urbDriver(box, d) {
     if (gpsMe) { $("#uPosPl", box).closest(".urb-in").remove(); $(".urb-pos .hint", box).innerHTML = "🛰️ <b>GPS z gry działa</b> – Twoja taksówka jest na mapie tam, gdzie jesteś w ER:LC."; }
     $("#uPosPl", box).onchange = () => { const q = placeXY($("#uPosPl", box).value); if (q) { setPos(q.x, q.y); pm.redraw({reset: true}); } };
   }
+}
+function urbKod(box) {
+  const inp = $("#uKodQ", box), res = $("#uKodRes", box);
+  if (!inp) return;
+  let follow = null, iv = null;
+  const card = (r, i) => {
+    const n = r.nav;
+    const dist = n ? (n.meters >= 1000 ? (n.meters / 1000).toFixed(1).replace(".", ",") + " km" : n.meters + " m") : "";
+    return `<div class="ukod-r ${follow === r.code ? "on" : ""}">
+      <div class="ukod-top"><div class="ukod-code">📮 ${esc(r.code)}</div>
+        ${n ? `<div class="ukod-nav">${r.here || n.arrived ? "📍" : `<svg viewBox="0 0 40 40" style="transform:rotate(${n.relative != null ? n.relative : n.bearing}deg)"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#ffd84d" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`}
+          <div><b>${r.here ? "Jesteś tu" : dist}</b><small>${r.here ? "w tym kodzie" : n.relative != null ? urbTurn(n.relative) : "na " + esc(n.compass)}</small></div></div>` : ""}</div>
+      ${r.streets.length ? `<div class="ukod-st">🛣️ ${r.streets.map(esc).join(" · ")}</div>` : ""}
+      ${r.map ? `<div class="urb-mapbox" data-kodmap="${i}"></div>` : `<p class="hint" style="margin:4px 0 0">${n ? "" : "Wejdź do gry, żeby zobaczyć odległość i kierunek. "}Mapa pokaże miejsce po kalibracji GPS.</p>`}
+      ${n && !r.here ? `<button class="btn sec" data-follow="${esc(r.code)}">${follow === r.code ? "⏹️ Przestań prowadzić" : "🧭 Prowadź mnie tam"}</button>` : ""}</div>`;
+  };
+  const show = (d, q) => {
+    if (!res.isConnected) return;
+    if (!d.results.length) {
+      res.innerHTML = `<div class="empty" style="padding:14px"><b>📮</b>Nie znam jeszcze ${/\d/.test(q) ? "kodu " + esc(q) : "takiej ulicy"}.<br><small>Bot uczy się kodów z gry – im więcej graczy jeździ po mapie, tym więcej zna (teraz ${d.known}).</small></div>`;
+      return;
+    }
+    const list = follow ? d.results.filter(r => r.code === follow) : d.results;
+    res.innerHTML = (d.my_code ? `<p class="hint" style="margin:6px 0">Jesteś teraz w kodzie <b>${esc(d.my_code)}</b></p>` : "") + list.map(card).join("");
+    list.forEach((r, i) => { const mb = $(`[data-kodmap="${i}"]`, res); if (mb) urbMap(mb, {points: [{...r.map, kind: "b"}], height: 150}); });
+    $$("[data-follow]", res).forEach(b => b.onclick = () => {
+      follow = follow === b.dataset.follow ? null : b.dataset.follow;
+      clearInterval(iv);
+      if (follow) { inp.value = follow; iv = setInterval(() => { if (!res.isConnected) return clearInterval(iv); run(true); }, 3000); }
+      run(true);
+    });
+  };
+  const run = async quiet => {
+    const q = inp.value.trim();
+    if (!q) return;
+    try { show(await api("/api/taxi/kod?q=" + encodeURIComponent(q)), q); } catch (e) { if (!quiet) fail(e); }
+  };
+  $("#uKodGo", box).onclick = () => { follow = null; clearInterval(iv); run(); };
+  inp.onkeydown = e => { if (e.key === "Enter") { follow = null; clearInterval(iv); run(); } };
 }
 function onTaxiEvent(e) {
   if (e.kind === "taken") { if (S.app === "urban" && urbTab === "kierowca") appUrban(); return; }
