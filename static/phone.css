@@ -790,3 +790,23 @@ body.full input,body.full textarea,body.full select{font-size:16px !important}
 .ukod-miss{margin-top:10px;padding:12px;border-radius:14px;background:#f5c51814;border:1px dashed #f5c51866;display:flex;flex-direction:column;gap:4px}
 .ukod-miss b{font-size:14px}.ukod-miss small{font-size:12px;color:var(--mute)}
 .ukod-man{display:block;font-size:10px;font-weight:600;color:var(--mute);font-family:inherit}
+
+/* Trasa po ulicach (bot uczy się dróg) i kody pocztowe na mapie */
+.umap-svg .route{fill:none;stroke:#1e90ff;stroke-width:5;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 2px #000c)}
+.uroute{margin-top:8px;border-radius:14px;background:#0b1220;border:1px solid #1e90ff55;overflow:hidden}
+.uroute-next{display:flex;align-items:center;gap:10px;padding:10px 12px;background:linear-gradient(135deg,#0b3a7a,#1e90ff);color:#fff}
+.uroute-ic{font-size:30px;line-height:1;flex:none}
+.uroute-next b{display:block;font-size:16px;line-height:1.2}
+.uroute-next small{display:block;font-size:11px;opacity:.85}
+.uroute-list{list-style:none;margin:0;padding:4px 12px}
+.uroute-list li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #ffffff12;font-size:13px}
+.uroute-list li:last-child{border-bottom:0}
+.uroute-list i{font-style:normal;color:var(--mute);flex:none}
+.uroute-t{padding:6px 12px 8px;font-size:10.5px;color:var(--mute)}
+.unav.mini{margin-top:8px;padding:8px 10px}
+.unav.mini .unav-arrow{width:44px;height:44px}.unav.mini .unav-arrow svg{width:28px;height:28px}
+.unav.mini .unav-d{font-size:17px}
+.map-code{position:absolute;transform:translate(-50%,-50%);padding:1px 5px;border-radius:6px;background:#000c;color:#fff;font:700 11px ui-monospace,Consolas,monospace;border:1px solid #ffffff44;pointer-events:none;white-space:nowrap}
+.map-code.me{background:#f5c518;color:#111;border-color:#fff;z-index:2}
+.gps-me.approx{width:40px;height:40px;background:#1e90ff55;border:2px dashed #fff;box-shadow:none}
+.zoom .ibtn.on{background:#f5c518;color:#111}

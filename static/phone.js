@@ -660,19 +660,21 @@ function appMapa() {
   appShell("KRKmaps", {bg: "#05070d"});
   const app = $("#app");
   app.insertAdjacentHTML("beforeend", `<div class="map-wrap" id="mw"><img id="mimg" src="static/img/mapa.jpg" alt="Mapa regionu Kraków RP" draggable="false"><div id="pins"></div></div>
-    <div class="zoom"><button class="ibtn" id="zIn">＋</button><button class="ibtn" id="zOut">－</button><button class="ibtn" id="zFit">⤢</button></div>
-    <div class="map-ui"><div class="map-res" id="mres"></div><div style="display:flex;gap:8px"><input class="in" id="msearch" placeholder="🔎 Szukaj miejsca, dzielnicy, ulicy…" style="margin:0"><button class="ibtn" id="mshare" title="Wyślij lokalizację">📍</button></div></div>`);
+    <div class="zoom"><button class="ibtn" id="zIn">＋</button><button class="ibtn" id="zOut">－</button><button class="ibtn" id="zFit">⤢</button><button class="ibtn" id="zCodes" title="Kody pocztowe">📮</button></div>
+    <div class="map-ui"><div class="map-res" id="mres"></div><div style="display:flex;gap:8px"><input class="in" id="msearch" placeholder="🔎 Szukaj miejsca, ulicy albo kodu (np. 205)…" style="margin:0"><button class="ibtn" id="mshare" title="Wyślij lokalizację">📍</button></div></div>`);
   $("#body").remove();
   const mw = $("#mw"), img = $("#mimg");
   let W = 1944, H = 1692, s = 1, tx = 0, ty = 0, pin = null;
   const apply = () => { img.style.transform = `translate(${tx}px,${ty}px) scale(${s})`; drawPins(); };
   const fit = () => { const r = mw.getBoundingClientRect(); s = Math.min(r.width / W, r.height / H) * .98; tx = (r.width - W * s) / 2; ty = (r.height - W * s * H / W) / 2 - 40; apply(); };
   const zoomAt = (f, cx, cy) => { const ns = Math.max(.12, Math.min(3, s * f)); tx = cx - (cx - tx) * ns / s; ty = cy - (cy - ty) * ns / s; s = ns; apply(); };
-  let taxis = [], me = null, gps = null, cal = false, followed = false;
+  let taxis = [], me = null, gps = null, cal = false, followed = false, codes = null, showCodes = false;
+  api("/api/kody").then(r => { codes = r.codes; }).catch(() => {});
   function drawPins() {
     if (!$("#pins")) return;
-    $("#pins").innerHTML = taxis.map(c => `<div class="umap-car ${c.busy ? "busy" : ""} ${c.mine ? "mine" : ""}" style="left:${tx + c.x * W * s}px;top:${ty + c.y * H * s}px">🚕</div>`).join("")
-      + (me && me.x != null ? `<div class="gps-me" style="left:${tx + me.x * W * s}px;top:${ty + me.y * H * s}px"></div>` : "")
+    $("#pins").innerHTML = (showCodes && codes ? Object.entries(codes).map(([c, [x, y]]) => `<div class="map-code ${me && me.postal === c ? "me" : ""}" style="left:${tx + x * W * s}px;top:${ty + y * H * s}px">${c}</div>`).join("") : "")
+      + taxis.map(c => `<div class="umap-car ${c.busy ? "busy" : ""} ${c.mine ? "mine" : ""}" style="left:${tx + c.x * W * s}px;top:${ty + c.y * H * s}px">🚕</div>`).join("")
+      + (me && me.x != null ? `<div class="gps-me ${me.approx ? "approx" : ""}" style="left:${tx + me.x * W * s}px;top:${ty + me.y * H * s}px"></div>` : "")
       + (pin ? `<div class="pin" style="left:${tx + pin.x * W * s}px;top:${ty + pin.y * H * s}px">📍</div>` : "");
   }
   // GPS: Twoja pozycja i taksówki z gry ER:LC (co 4 s)
@@ -681,10 +683,12 @@ function appMapa() {
     const b = $("#gpsBar"); if (!b || !gps) return;
     if (!gps.api) { b.hidden = true; return; }
     b.hidden = false;
-    const calBtn = gps.can_calibrate ? `<button class="ibtn" id="gpsCalBtn" title="Kalibracja GPS">🛠️</button>` : "";
-    if (!gps.calibrated) b.innerHTML = `<span>🛰️</span><div class="grow"><b>GPS jeszcze nie działa</b><br>Mapa nie jest skalibrowana z grą${gps.can_calibrate ? " – kliknij 🛠️" : " (robi to administracja)"}.</div>${calBtn}`;
-    else if (!gps.in_game) b.innerHTML = `<span>🛰️</span><div class="grow"><b>GPS gotowy</b><br>Wejdź do gry ER:LC, a zobaczysz się na mapie.</div>${calBtn}`;
-    else b.innerHTML = `<span>🔵</span><div class="grow"><b>Jesteś tutaj</b><br>${esc(gps.me.where || "")}</div>${me && me.x != null ? `<button class="ibtn" id="gpsGo" title="Pokaż mnie">🎯</button>` : ""}${calBtn}`;
+    const calBtn = gps.can_calibrate ? `<button class="ibtn" id="gpsCalBtn" title="Dokładniejsza kalibracja (nieobowiązkowa)">🛠️</button>` : "";
+    const how = gps.mode === "auto" ? `GPS automatyczny · ${gps.auto_codes} kodów z gry` : gps.mode === "reczny" ? "GPS skalibrowany ręcznie" : "";
+    const go = me && me.x != null ? `<button class="ibtn" id="gpsGo" title="Pokaż mnie">🎯</button>` : "";
+    if (!gps.in_game) b.innerHTML = `<span>🛰️</span><div class="grow"><b>GPS ustawia się sam</b><br>Wejdź do gry ER:LC, a zobaczysz się na mapie.${how ? `<br><small>${how}</small>` : ""}</div>${calBtn}`;
+    else if (!gps.calibrated) b.innerHTML = `<span>🟡</span><div class="grow"><b>Jesteś w kodzie ${esc(gps.me.postal || "?")}</b><br>${esc(gps.me.where || "")}<br><small>Pozycja w przybliżeniu – dokładny GPS włączy się sam, gdy bot pozna kilka kodów z gry.</small></div>${go}${calBtn}`;
+    else b.innerHTML = `<span>🔵</span><div class="grow"><b>Jesteś tutaj</b><br>${esc(gps.me.where || "")}${how ? `<br><small>${how}</small>` : ""}</div>${go}${calBtn}`;
     if ($("#gpsGo")) $("#gpsGo").onclick = () => center(me);
     if ($("#gpsCalBtn")) $("#gpsCalBtn").onclick = () => { cal = !cal; calPanel(); };
   };
@@ -693,8 +697,8 @@ function appMapa() {
     const c = $("#gpsCal"); if (!c) return;
     c.hidden = !cal;
     if (!cal) return;
-    c.innerHTML = `<b>🛠️ Kalibracja GPS</b><div style="margin-top:4px">1. Stań w grze w charakterystycznym miejscu (skrzyżowanie, róg budynku).<br>2. Stuknij <b>dokładnie to miejsce</b> na mapie.<br>Zrób tak w 3–5 miejscach daleko od siebie (rogi mapy).</div>
-      <div style="margin-top:6px">Punkty: <b>${gps ? gps.points : 0}</b>${gps && gps.calibrated ? " · ✅ GPS działa" : " · potrzeba min. 2, najlepiej 4"}</div>
+    c.innerHTML = `<b>🛠️ Kalibracja GPS (nieobowiązkowa)</b><div style="margin-top:4px">GPS ustawia się sam z kodów pocztowych. Ręczne punkty są tylko dla większej dokładności: od 3 punktów mają pierwszeństwo, a „Od nowa” wraca do automatu.</div><div style="margin-top:4px">1. Stań w grze w charakterystycznym miejscu (skrzyżowanie, róg budynku).<br>2. Stuknij <b>dokładnie to miejsce</b> na mapie.<br>Zrób tak w 3–5 miejscach daleko od siebie (rogi mapy).</div>
+      <div style="margin-top:6px">Punkty: <b>${gps ? gps.points : 0}</b>${gps && gps.points >= 3 ? " · ✅ używam Twoich punktów" : gps && gps.mode === "auto" ? " · teraz działa GPS automatyczny" : " · potrzeba min. 3"}</div>
       <div class="row2"><button class="btn sec" id="calUndo">↩️ Cofnij punkt</button><button class="btn sec" id="calClear">🗑️ Od nowa</button><button class="btn" id="calEnd">Gotowe</button></div>`;
     $("#calUndo").onclick = async () => { try { await api("/api/gps/reset", {body: {last: true}}); await loadGps(); calPanel(); } catch (e) { fail(e); } };
     $("#calClear").onclick = async () => { if (!confirm("Usunąć wszystkie punkty kalibracji?")) return; try { await api("/api/gps/reset", {body: {}}); await loadGps(); calPanel(); } catch (e) { fail(e); } };
@@ -702,6 +706,7 @@ function appMapa() {
   };
   const loadGps = () => api("/api/gps").then(r => {
     gps = r; taxis = r.taxis || []; me = r.me && r.me.x != null ? r.me : null;
+    if (me && !showCodes && me.approx) { showCodes = true; $("#zCodes").classList.add("on"); }
     if (me && !followed) { followed = true; setTimeout(() => { s = Math.max(s, .55); center(me); }, 400); }
     bar(); drawPins();
   }).catch(() => {});
@@ -740,12 +745,15 @@ function appMapa() {
   mw.onwheel = e => { e.preventDefault(); const r = mw.getBoundingClientRect(); zoomAt(Math.pow(1.0015, -e.deltaY * window.sensitivity()), e.clientX - r.left, e.clientY - r.top); };
   const mid = () => { const r = mw.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
   $("#zIn").onclick = () => zoomAt(1.4, ...mid()); $("#zOut").onclick = () => zoomAt(1 / 1.4, ...mid()); $("#zFit").onclick = fit;
+  $("#zCodes").onclick = () => { showCodes = !showCodes; $("#zCodes").classList.toggle("on", showCodes); drawPins(); if (showCodes) toast("KRKmaps", "Kody pocztowe ER:LC na mapie", "📮", "#f5c518"); };
   const goto = p => { const r = mw.getBoundingClientRect(); s = Math.max(s, .9); tx = r.width / 2 - p.x * W * s; ty = r.height / 2 - 60 - p.y * H * s; pin = {x: p.x, y: p.y}; apply(); $("#mres").innerHTML = ""; $("#msearch").value = p.name; };
   $("#msearch").oninput = () => {
     const q = $("#msearch").value.trim().toLowerCase();
     const res = q ? PLACES.filter(p => p.name.toLowerCase().includes(q)).slice(0, 8) : [];
-    $("#mres").innerHTML = res.map((p, i) => `<button data-i="${PLACES.indexOf(p)}">${p.kind === "city" ? "🏙️" : "📍"} ${esc(p.name)}</button>`).join("");
+    const num = q.replace(/[^0-9]/g, ""), cres = num && codes ? Object.keys(codes).filter(c => c.startsWith(num)).sort((a, b) => (a !== num) - (b !== num) || a.length - b.length || a - b).slice(0, 8) : [];
+    $("#mres").innerHTML = cres.map(c => `<button data-c="${c}">📮 Kod pocztowy <b>${c}</b></button>`).join("") + res.map((p, i) => `<button data-i="${PLACES.indexOf(p)}">${p.kind === "city" ? "🏙️" : "📍"} ${esc(p.name)}</button>`).join("");
     $$("[data-i]", $("#mres")).forEach(b => b.onclick = () => goto(PLACES[b.dataset.i]));
+    $$("[data-c]", $("#mres")).forEach(b => b.onclick = () => { const [x, y] = codes[b.dataset.c]; showCodes = true; $("#zCodes").classList.add("on"); goto({x, y, name: "Kod " + b.dataset.c}); });
   };
   $("#mshare").onclick = () => {
     if (!pin) return toast("KRKmaps", "Najpierw kliknij na mapie albo wyszukaj miejsce.", "📍");
@@ -2337,6 +2345,7 @@ function urbMap(el, o = {}) {
     if (o.gps) { if (o.gps.car) pts.push(o.gps.car); if (o.gps.passenger) pts.push(o.gps.passenger); }
     else if (o.ride) { const cp = urbCarPos(o.ride); if (cp) pts.push(cp.pos); if (o.ride.start_x != null && o.ride.status === "jedzie") pts.push({x: o.ride.start_x, y: o.ride.start_y}); }
     if (o.focusCars && o.cars) pts.push(...o.cars);
+    if (o.route && o.route.length > 1 && !o.ride) pts.push(o.route[0], o.route[o.route.length - 1]);
     const fitS = Math.min(cw / MAP_W, ch / MAP_H);
     if (!view) {
       if (!pts.length) view = {s: fitS * 1.02, cx: .5, cy: .5};
@@ -2351,6 +2360,7 @@ function urbMap(el, o = {}) {
     img.style.width = MAP_W * s + "px"; img.style.transform = `translate(${tx}px,${ty}px)`;
     const P = q => [tx + q.x * MAP_W * s, ty + q.y * MAP_H * s];
     let html = "", line = "";
+    if (o.route && o.route.length > 1) line += `<polyline points="${o.route.map(q => P(q).join(",")).join(" ")}" class="route"/>`;
     for (const c of o.cars || []) { const [x, y] = P(c); html += `<div class="umap-car ${c.busy ? "busy" : ""} ${c.mine ? "mine" : ""}" style="left:${x}px;top:${y}px">🚕</div>`; }
     for (const q of o.points || []) { const [x, y] = P(q); html += `<div class="umap-pt ${q.kind}" style="left:${x}px;top:${y}px">${q.kind === "a" ? "A" : q.kind === "b" ? "B" : "🚕"}</div>`; }
     if (o.ride) {
@@ -2360,7 +2370,7 @@ function urbMap(el, o = {}) {
       if (lp && r.status !== "w_trasie") { const [x, y] = P(lp); html += `<div class="umap-pt me live" style="left:${x}px;top:${y}px">🧍</div>`; }
       if (cp && (A || live)) {
         const legEnd = r.status === "w_trasie" ? B : (lp || A);
-        if (legEnd) { const [x1, y1] = P(cp.pos), [x2, y2] = P(legEnd); line += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="leg"/>`; }
+        if (legEnd && !(o.route && o.route.length > 1)) { const [x1, y1] = P(cp.pos), [x2, y2] = P(legEnd); line += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="leg"/>`; }
         if (r.status !== "w_trasie" && B) { const [x1, y1] = P(A), [x2, y2] = P(B); line += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="next"/>`; }
         const [cx, cy] = P(cp.pos); html += `<div class="umap-car ride ${live ? "live" : ""}" style="left:${cx}px;top:${cy}px">🚕</div>`;
         const eta = $(".umap-eta", box);
@@ -2436,6 +2446,7 @@ function urbNav(el, asDriver, ride, mh, anchor) {
         <div class="umeter-fare">${zl(m.fare)}</div>
         <div class="umeter-row"><div><b>${m.km.toFixed(2).replace(".", ",")}</b><small>km</small></div><div><b>${mm}:${String(ss).padStart(2, "0")}</b><small>czas</small></div><div><b>${zl(m.per_km)}</b><small>za km</small></div></div>
         ${asDriver && n.dest_postal ? `<div class="umeter-dest">🏁 Cel: kod pocztowy <b>${esc(n.dest_postal)}</b></div>` : ""}
+        ${asDriver && n.available ? urbArrowMini(n) + urbRoute(n.route) : ""}
         <div class="umeter-t">Start ${zl(m.start)} + ${zl(m.per_km)}/km + ${String(m.per_min).replace(".", ",")} zł/min${asDriver ? "" : " · nadwyżkę ponad zapłaconą kwotę pobierzemy na końcu"}</div></div>`;
       return;
     }
@@ -2449,7 +2460,8 @@ function urbNav(el, asDriver, ride, mh, anchor) {
           <div class="grow"><div class="unav-d">${n.arrived ? "Jesteś na miejscu" : dist}</div>
           <div class="unav-t">${n.arrived ? "Pasażer stoi obok Ciebie" : n.relative != null ? urbTurn(n.relative) : "Jedź na " + esc(n.compass)}</div>
           <div class="unav-a">🧍 Pasażer: <b>${esc(n.target)}</b></div></div><span class="unav-live">🎮 LIVE</span></div>
-        ${n.postal ? `<div class="upostal"><span>📮 JEDŹ DO KODU</span><b>${esc(n.postal)}</b><small>${n.my_postal ? (n.my_postal === n.postal ? "✅ jesteś już w tym kodzie" : "teraz jesteś w kodzie " + esc(n.my_postal)) : ""}</small></div>` : ""}`
+        ${n.postal ? `<div class="upostal"><span>📮 JEDŹ DO KODU</span><b>${esc(n.postal)}</b><small>${n.my_postal ? (n.my_postal === n.postal ? "✅ jesteś już w tym kodzie" : "teraz jesteś w kodzie " + esc(n.my_postal)) : ""}</small></div>` : ""}
+        ${n.arrived ? "" : urbRoute(n.route)}`
       : `<div class="unav ${n.arrived ? "ok" : ""}"><div class="unav-arrow small">🚕</div><div class="grow"><div class="unav-d">${n.arrived ? "Kierowca obok Ciebie" : "Kierowca " + dist + " od Ciebie"}</div>
           <div class="unav-a">📍 Jest na: <b>${esc(n.driver_at)}</b></div></div><span class="unav-live">🎮 LIVE</span></div>`;
   };
@@ -2466,13 +2478,35 @@ function urbNav(el, asDriver, ride, mh, anchor) {
     if (mh) {
       const g = n.gps;
       const label = g && g.driver ? (n.available && ride.status === "jedzie" ? `🛰️ GPS · <b>${n.meters >= 1000 ? (n.meters / 1000).toFixed(1).replace(".", ",") + " km" : n.meters + " m"}</b> ${asDriver ? "do pasażera" : "od Ciebie"}`
-        : ride.status === "w_trasie" ? "🛰️ GPS · w trasie" : "🛰️ GPS na żywo") : null;
-      mh.redraw({gps: g && g.driver ? {car: g.driver, passenger: g.passenger, label} : null, reset: !!(g && g.driver && !seen)});
+        : ride.status === "w_trasie" ? (n.available && !n.arrived ? `🏁 Do celu <b>${mtxt(n.meters)}</b>` : "🛰️ GPS · w trasie") : "🛰️ GPS na żywo") : null;
+      mh.redraw({gps: g && g.driver ? {car: g.driver, passenger: g.passenger, label} : null, route: n && n.route && n.route.line || null, reset: !!(g && g.driver && !seen)});
       if (g && g.driver) seen = true;
     }
     draw(n);
   };
   const iv = setInterval(load, 3000); load();
+}
+const TURN_IC = {prosto: "⬆️", lekko_prawo: "↗️", prawo: "➡️", lekko_lewo: "↖️", lewo: "⬅️", zawroc: "↩️"};
+const TURN_TX = {prosto: "Jedź prosto", lekko_prawo: "Lekko w prawo", prawo: "Skręć w prawo", lekko_lewo: "Lekko w lewo", lewo: "Skręć w lewo", zawroc: "Zawróć"};
+const mtxt = m => m >= 1000 ? (m / 1000).toFixed(1).replace(".", ",") + " km" : Math.max(10, Math.round(m / 10) * 10) + " m";
+function urbStep(s) {
+  if (s.arrive) return `🏁 Cel${s.street ? ` – <b>${esc(s.street)}</b>` : ""}`;
+  return s.turn === "prosto" ? `${TURN_IC.prosto} Prosto, dalej <b>${esc(s.street)}</b>` : `${TURN_IC[s.turn] || "⬆️"} ${TURN_TX[s.turn] || "Jedź"} w <b>${esc(s.street)}</b>`;
+}
+function urbRoute(r) {
+  // Trasa po nazwach ulic: bot sam uczy się skrzyżowań z jazdy graczy
+  if (!r || !r.steps || !r.steps.length) return "";
+  const [first, ...rest] = r.steps;
+  return `<div class="uroute"><div class="uroute-next"><span class="uroute-ic">${first.arrive ? "🏁" : TURN_IC[first.turn] || "⬆️"}</span>
+      <div class="grow"><small>za ${mtxt(first.meters)}</small><b>${first.arrive ? `Cel${first.street ? " – " + esc(first.street) : ""}` : `${TURN_TX[first.turn] || "Jedź"} w ${esc(first.street)}`}</b>
+      ${r.start_street ? `<small>teraz jedziesz: ${esc(r.start_street)}</small>` : ""}</div></div>
+    ${rest.length ? `<ol class="uroute-list">${rest.map(x => `<li><span>${urbStep(x)}</span><i>${mtxt(x.meters)}</i></li>`).join("")}</ol>` : ""}
+    <div class="uroute-t">🧠 Trasa ${mtxt(r.meters)} · bot zna ${r.known} skrzyżowań i uczy się z każdej jazdy</div></div>`;
+}
+function urbArrowMini(n) {
+  const rot = n.relative != null ? n.relative : n.bearing;
+  return `<div class="unav mini ${n.arrived ? "ok" : ""}"><div class="unav-arrow small">${n.arrived ? "🏁" : `<svg viewBox="0 0 40 40" style="transform:rotate(${rot}deg)"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#ffd84d" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`}</div>
+    <div class="grow"><div class="unav-d">${n.arrived ? "Jesteś u celu" : mtxt(n.meters) + " do celu"}</div><div class="unav-t">${n.arrived ? "Zakończ kurs 🏁" : n.relative != null ? urbTurn(n.relative) : "Jedź na " + esc(n.compass)}</div></div></div>`;
 }
 function urbTurn(rel) {
   const a = Math.abs(rel);
@@ -2614,7 +2648,7 @@ function urbDriver(box, d) {
 function urbKod(box) {
   const inp = $("#uKodQ", box), res = $("#uKodRes", box);
   if (!inp) return;
-  let follow = null, iv = null;
+  let follow = null, iv = null, auto = true;
   const card = (r, i) => {
     const n = r.nav;
     const dist = n ? (n.meters >= 1000 ? (n.meters / 1000).toFixed(1).replace(".", ",") + " km" : n.meters + " m") : "";
@@ -2622,15 +2656,16 @@ function urbKod(box) {
       <div class="ukod-top"><div class="ukod-code">📮 ${esc(r.code)}${r.manual ? `<small class="ukod-man">zaznaczony ręcznie</small>` : ""}</div>
         ${n ? `<div class="ukod-nav">${r.here || n.arrived ? "📍" : `<svg viewBox="0 0 40 40" style="transform:rotate(${n.relative != null ? n.relative : n.bearing}deg)"><path d="M20 3 L34 35 L20 27 L6 35 Z" fill="#ffd84d" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>`}
           <div><b>${r.here ? "Jesteś tu" : dist}</b><small>${r.here ? "w tym kodzie" : n.relative != null ? urbTurn(n.relative) : "na " + esc(n.compass)}</small></div></div>` : ""}</div>
-      ${r.streets.length ? `<div class="ukod-st">🛣️ ${r.streets.map(esc).join(" · ")}</div>` : ""}
-      ${r.map ? `<div class="urb-mapbox" data-kodmap="${i}"></div>` : `<p class="hint" style="margin:4px 0 0">${n ? "" : "Wejdź do gry, żeby zobaczyć odległość i kierunek. "}Mapa pokaże miejsce po kalibracji GPS.</p>`}
+      ${r.streets.length ? `<div class="ukod-st">🛣️ ${r.streets.map(esc).join(" · ")}</div>` : r.on_map ? `<div class="ukod-st">🗺️ Kod z mapy ER:LC${n ? "" : " · wejdź do gry, a pokażę drogę"}</div>` : ""}
+      ${r.route ? urbRoute(r.route) : ""}
+      ${r.map ? `<div class="urb-mapbox" data-kodmap="${i}"></div>` : `<p class="hint" style="margin:4px 0 0">${n ? "" : "Wejdź do gry, żeby zobaczyć odległość i kierunek."}</p>`}
       ${n && !r.here ? `<button class="btn sec" data-follow="${esc(r.code)}">${follow === r.code ? "⏹️ Przestań prowadzić" : "🧭 Prowadź mnie tam"}</button>` : ""}</div>`;
   };
   const show = (d, q) => {
     if (!res.isConnected) return;
     if (!d.results.length) {
       const code = q.toUpperCase();
-      res.innerHTML = `<div class="ukod-miss"><b>📮 Kodu ${esc(code)} jeszcze nie ma w bazie</b><small>Bot uczy się kodów z gry (zna już ${d.known}). Gdy ktoś stanie w tym kodzie, od razu go zapamięta.</small></div>
+      res.innerHTML = `<div class="ukod-miss"><b>📮 Kodu ${esc(code)} nie ma na mapie ER:LC</b><small>Bot zna ${d.known} kodów (wszystkie z mapy i te poznane w grze). Sprawdź numer – gdy ktoś stanie w nowym kodzie, bot od razu go zapamięta.</small></div>
         ${d.similar.length ? `<div class="lbl" style="margin-top:10px">📍 Najbliższe znane numery – ${esc(code)} jest pewnie w ich okolicy</div>` + d.similar.map(card).join("") : ""}
         ${d.can_mark && /^[\w-]+$/.test(code) ? `<button class="btn sec" id="uKodMark" style="margin-top:10px">📌 Wiem, gdzie jest ${esc(code)} – zaznaczę na mapie</button><div id="uKodPick"></div>` : ""}`;
       d.similar.forEach((r, i) => { const mb = $(`[data-kodmap="${i}"]`, res); if (mb) urbMap(mb, {points: [{...r.map, kind: "b"}], height: 150}); });
@@ -2646,9 +2681,17 @@ function urbKod(box) {
       };
       return;
     }
+    if (!follow && auto && d.in_game && d.results[0] && (d.results.length === 1 || d.results[0].code === q.toUpperCase()) && !d.results[0].here) {
+      follow = d.results[0].code; auto = false;  // jeden pasujący kod: prowadzimy od razu, bez klikania
+      clearInterval(iv); iv = setInterval(() => { if (!res.isConnected) return clearInterval(iv); run(true); }, 3000);
+    }
     const list = follow ? d.results.filter(r => r.code === follow) : d.results;
     res.innerHTML = (d.my_code ? `<p class="hint" style="margin:6px 0">Jesteś teraz w kodzie <b>${esc(d.my_code)}</b></p>` : "") + list.map(card).join("");
-    list.forEach((r, i) => { const mb = $(`[data-kodmap="${i}"]`, res); if (mb) urbMap(mb, {points: [{...r.map, kind: "b"}], height: 150}); });
+    list.forEach((r, i) => {
+      const mb = $(`[data-kodmap="${i}"]`, res); if (!mb) return;
+      const pts = [...(d.me_map && r.route ? [{...d.me_map, kind: "car"}] : []), {...r.map, kind: "b"}];
+      urbMap(mb, {points: pts, route: r.route && r.route.line || null, height: r.route ? 190 : 150});
+    });
     $$("[data-follow]", res).forEach(b => b.onclick = () => {
       follow = follow === b.dataset.follow ? null : b.dataset.follow;
       clearInterval(iv);
@@ -2659,10 +2702,10 @@ function urbKod(box) {
   const run = async quiet => {
     const q = inp.value.trim();
     if (!q) return;
-    try { show(await api("/api/taxi/kod?q=" + encodeURIComponent(q)), q); } catch (e) { if (!quiet) fail(e); }
+    try { show(await api("/api/taxi/kod?q=" + encodeURIComponent(q) + (follow ? "&trasa=" + encodeURIComponent(follow) : "")), q); } catch (e) { if (!quiet) fail(e); }
   };
-  $("#uKodGo", box).onclick = () => { follow = null; clearInterval(iv); run(); };
-  inp.onkeydown = e => { if (e.key === "Enter") { follow = null; clearInterval(iv); run(); } };
+  $("#uKodGo", box).onclick = () => { follow = null; auto = true; clearInterval(iv); run(); };
+  inp.onkeydown = e => { if (e.key === "Enter") { follow = null; auto = true; clearInterval(iv); run(); } };
 }
 function onTaxiEvent(e) {
   if (e.kind === "taken") { if (S.app === "urban" && urbTab === "kierowca") appUrban(); return; }
