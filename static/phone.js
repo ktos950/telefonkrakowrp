@@ -2406,7 +2406,7 @@ function urbMap(el, o = {}) {
 
 async function appUrban(tab) {
   if (tab) urbTab = tab;
-  const body = appShell("Urban RP", {cls: "urb", titleHtml: `<span class="urb-logo">Urban<b>RP</b></span>`});
+  const body = appShell("Urban RP", {cls: "urb", titleHtml: `<span class="urb-logo"><i>🚕</i>Urban<b>RP</b></span>`});
   let d;
   try { d = await api("/api/taxi"); await loadKody(); } catch (e) { body.innerHTML = `<div class="empty"><b>⚠️</b>${esc(e.message)}</div>`; return; }
   if (S.app !== "urban") return;
@@ -2418,30 +2418,42 @@ async function appUrban(tab) {
   const box = $("#urbBody");
   if (urbTab === "jedz") urbPassenger(box, d);
   else if (urbTab === "kierowca") urbDriver(box, d);
-  else box.innerHTML = d.history.map(h => `<div class="card urb-h"><div class="urb-hr"><b>${esc(h.pickup)} → ${esc(h.dest)}</b><span class="${h.status === "zakonczony" ? (h.mine_driver ? "kb-up" : "") : "kb-down"}">${h.status === "anulowany" ? "anulowany" : (h.mine_driver ? "+" : "") + zl(h.price + (h.tip || 0))}</span></div>
-      <div class="t2">${h.mine_driver ? "🧑‍✈️ Wiozłeś pasażera" : "🧍 Przejazd"} · ${new Date(h.created_at * 1000).toLocaleString("pl-PL", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}${h.rating ? " · " + "⭐".repeat(h.rating) : ""}</div></div>`).join("")
-    || `<div class="empty"><b>🧾</b>Brak przejazdów.</div>`;
+  else box.innerHTML = urbHistory(d);
+}
+const URB_ST_IC = {jedzie: "🚕", na_miejscu: "📍", w_trasie: "🛣️", zakonczony: "🏁"};
+function urbHistory(d) {
+  if (!d.history.length) return `<div class="empty urb-empty"><b>🧾</b>Brak przejazdów.<small>Tu zobaczysz swoje kursy i zarobki.</small></div>`;
+  const done = d.history.filter(h => h.status === "zakonczony");
+  const sum = list => list.reduce((a, h) => a + h.price + (h.tip || 0), 0);
+  const mine = done.filter(h => !h.mine_driver), drove = done.filter(h => h.mine_driver);
+  return `<div class="urb-sum"><div><small>Przejazdy</small><b>${mine.length}</b></div><div><small>Wydane</small><b>${zl(sum(mine))}</b></div><div><small>Zarobione</small><b class="kb-up">${zl(sum(drove))}</b></div></div>`
+    + d.history.map(h => `<div class="urb-hl ${h.status}"><div class="urb-hl-ic">${h.mine_driver ? "💼" : "🚕"}</div>
+      <div class="grow"><b>${esc(h.pickup)} → ${esc(h.dest)}</b><small>${h.mine_driver ? "Wiozłeś pasażera" : "Przejazd"} · ${new Date(h.created_at * 1000).toLocaleString("pl-PL", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}${h.rating ? ` · <span class="urb-star">${"★".repeat(h.rating)}</span>` : ""}</small></div>
+      ${h.status === "zakonczony" ? `<div class="urb-hl-am ${h.mine_driver ? "plus" : ""}">${h.mine_driver ? "+" : "−"}${zl(h.price + (h.tip || 0))}</div>` : `<div class="urb-hl-am off">Anulowany</div>`}</div>`).join("");
 }
 function urbRideCard(r, asDriver) {
   const idx = URB_STEPS.findIndex(s => s[0] === r.status);
   const who = asDriver ? r.passenger : r.driver;
-  return `<div class="card urb-ride"><div class="urb-st">${r.status === "szuka" ? `<div class="urb-radar"></div>` : ""}<b>${esc(asDriver ? {jedzie: "Jedź po pasażera", na_miejscu: "Czekasz na pasażera", w_trasie: "Wieziesz pasażera"}[r.status] || r.status_text : r.status_text)}</b>
-      ${r.status === "jedzie" && !asDriver ? `<span>Będzie za ok. ${r.eta} min</span>` : ""}</div>
+  const live = ["jedzie", "na_miejscu", "w_trasie"].includes(r.status);
+  const title = asDriver ? {jedzie: "Jedź po pasażera", na_miejscu: "Czekasz na pasażera", w_trasie: "Wieziesz pasażera"}[r.status] || r.status_text : r.status_text;
+  const sub = asDriver ? "" : r.status === "szuka" ? "Powiadomimy Cię, gdy kierowca przyjmie kurs" : r.status === "jedzie" ? `Będzie za ok. ${r.eta} min`
+    : r.status === "na_miejscu" ? "Kierowca czeka – wsiadaj!" : r.status === "w_trasie" ? "Miłej podróży!" : "";
+  return `<div class="card urb-ride st-${r.status}"><div class="urb-st">${r.status === "szuka" ? `<div class="urb-radar"><span>🚕</span></div>` : `<div class="urb-st-ic">${URB_ST_IC[r.status] || "🚕"}</div>`}<b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div>
+    <div class="urb-steps">${URB_STEPS.slice(0, 4).map((s, i) => `<div class="${i < idx ? "done" : i === idx ? "on" : ""}"><i></i><span>${s[1]}</span></div>`).join("")}</div>
     ${asDriver && r.status !== "jedzie" ? urbDestCard(r) : ""}
-    ${["jedzie", "na_miejscu", "w_trasie"].includes(r.status) ? `<div class="urb-nav" data-urbnav="${r.id}" hidden></div>` : ""}
+    ${live ? `<div class="urb-nav" data-urbnav="${r.id}" hidden></div>` : ""}
     ${asDriver && r.status === "jedzie" ? urbDestCard(r) : ""}
-    ${asDriver && ["jedzie", "na_miejscu", "w_trasie"].includes(r.status) ? `<div class="urb-tools"><button class="btn sec" data-drive>🚗 Tryb jazdy</button><button class="btn sec" data-voice>${voiceOn() ? "🔊 Głos: wł." : "🔇 Głos: wył."}</button><button class="btn sec" data-vtest title="Test głosu">▶️ Test</button></div>
+    ${asDriver && live ? `<div class="urb-tools"><button class="btn sec" data-drive>🚗 Tryb jazdy</button><button class="btn sec" data-voice>${voiceOn() ? "🔊 Głos: wł." : "🔇 Głos: wył."}</button><button class="btn sec" data-vtest title="Test głosu">▶️ Test</button></div>
       <p class="hint urb-auto">🤖 Nie musisz klikać: gdy pasażer wsiądzie i ruszycie, taksometr ruszy sam, a gdy wysiądzie u celu – kurs zakończy się sam.</p>`
-      : !asDriver && ["jedzie", "na_miejscu", "w_trasie"].includes(r.status) ? `<div class="urb-tools"><button class="btn sec" data-voice>${voiceOn() ? "🔊 Głos: wł." : "🔇 Głos: wył."}</button><button class="btn sec" data-vtest title="Test głosu">▶️ Test</button></div>` : ""}
+      : !asDriver && live ? `<div class="urb-tools"><button class="btn sec" data-voice>${voiceOn() ? "🔊 Głos: wł." : "🔇 Głos: wył."}</button><button class="btn sec" data-vtest title="Test głosu">▶️ Test</button></div>` : ""}
     ${r.pickup_x != null || (S.urb && S.urb.gps_ready && r.driver_id) ? `<div class="urb-mapbox" data-urbmap="${r.id}"></div>` : ""}
-    <div class="urb-catline">${r.cat_emoji || "🚗"} ${esc(r.cat_name || "Urban X")}</div>
-    <div class="urb-steps">${URB_STEPS.slice(0, 4).map((s, i) => `<i class="${i <= idx ? "on" : ""}"></i>`).join("")}</div>
-    <div class="urb-route"><div><span class="urb-dot a"></span>${esc(r.pickup)}</div><div><span class="urb-dot b"></span>${esc(r.dest)}${urbKodTag(r)}</div></div>
-    ${r.note ? `<p class="hint" style="margin:6px 0 0">📝 ${esc(r.note)}</p>` : ""}
+    <div class="urb-trip"><div class="urb-catline">${r.cat_emoji || "🚗"} ${esc(r.cat_name || "Urban X")}</div>
+      <div class="urb-route"><div><span class="urb-dot a"></span>${esc(r.pickup)}</div><div><span class="urb-dot b"></span>${esc(r.dest)}${urbKodTag(r)}</div></div>
+      ${r.note ? `<p class="hint urb-notep">📝 ${esc(r.note)}</p>` : ""}</div>
     ${who ? `<div class="urb-who"><div class="av">${esc(initials(who.name))}</div><div class="grow"><b>${esc(who.name)}</b>
-      <small>${asDriver ? "Pasażer" : `${esc(r.driver.car)} · <span class="urb-plate">${esc(r.driver.plate)}</span>${r.driver.rating ? ` · ⭐ ${r.driver.rating}` : ""}`}</small></div>
+      <small>${asDriver ? "Pasażer" : `${esc(r.driver.car)} · <span class="urb-plate">${esc(r.driver.plate)}</span>${r.driver.rating ? ` · <span class="urb-star">★ ${r.driver.rating}</span>` : ""}`}</small></div>
       ${who.number ? `<button class="ibtn" data-ucall="${esc(who.number)}">📞</button><button class="ibtn" data-usms="${esc(who.number)}">💬</button>` : ""}</div>` : ""}
-    <div class="urb-price">Cena kursu <b>${zl(r.price)}</b>${asDriver ? "" : " · zapłacone z konta"}</div>
+    <div class="urb-price"><span>Cena kursu${asDriver ? "" : "<small>zapłacone z konta</small>"}</span><b>${zl(r.price)}</b></div>
     <div class="urb-acts">${asDriver ? (r.status === "jedzie" ? `<button class="btn" data-ust="na_miejscu">📍 Jestem na miejscu</button><button class="btn sec" data-ust="w_trasie">🚕 Pasażer w aucie</button>`
       : r.status === "na_miejscu" ? `<button class="btn" data-ust="w_trasie">🚕 Pasażer w aucie</button>` : `<button class="btn urb-go" id="uFin">🏁 Zakończ kurs · ${zl(r.price)}</button>`)
       : (["szuka", "jedzie", "na_miejscu"].includes(r.status) ? `<button class="btn sec urb-cancel" id="uCancel">Anuluj kurs</button>` : "")}</div></div>`;
@@ -2653,41 +2665,53 @@ function urbBindRide(box, r, asDriver) {
     try { const x = await api(`/api/taxi/${r.id}/zakoncz`, {body: {}}); sfx.ok(); toast("Urban RP", `Kurs zakończony. Zarobiłeś ${zl(x.earned)} (na konto)${x.meter ? ` · taksometr ${String(x.meter.km).replace(".", ",")} km` : ""}.`, "💰", "#34c759"); appUrban(); } catch (e) { fail(e); }
   };
 }
+const URB_QUICK = ["Rynek Główny", "Kazimierz", "Nowa Huta", "Wieliczka", "Dobrzyce", "Słomniki"];
+const URB_STARS = ["", "Słabo 😕", "Może być 😐", "Dobrze 🙂", "Bardzo dobrze 😃", "Super! 🤩"];
 function urbPassenger(box, d) {
   if (d.ride) { box.innerHTML = urbRideCard(d.ride, false); urbBindRide(box, d.ride, false); return; }
   if (d.to_rate) {
     const r = d.to_rate; let stars = 5, tip = 0;
-    box.innerHTML = `<div class="card urb-rate"><div class="urb-big">🏁</div><b>Dojechałeś: ${esc(r.dest)}</b><p class="hint">Jak oceniasz kierowcę ${esc(r.driver ? r.driver.name : "")}?</p>
-      <div class="urb-stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}">★</button>`).join("")}</div>
-      <div class="lbl">Napiwek</div><div class="kb-q">${[0, 5, 10, 20, 50].map(v => `<button data-tip="${v}" class="${v === 0 ? "on" : ""}">${v ? v + " zł" : "Bez"}</button>`).join("")}</div>
+    box.innerHTML = `<div class="card urb-rate"><div class="urb-big">🏁</div><div class="urb-rate-t">Dojechałeś na miejsce</div><b>${esc(r.dest)}</b>
+      ${r.driver ? `<div class="urb-rate-drv"><div class="av">${esc(initials(r.driver.name))}</div><div><b>${esc(r.driver.name)}</b>${r.driver.car ? `<small>${esc(r.driver.car)}</small>` : ""}</div></div>` : ""}
+      <p class="hint">Jak oceniasz przejazd?</p>
+      <div class="urb-stars">${[1, 2, 3, 4, 5].map(i => `<button data-star="${i}">★</button>`).join("")}</div><div class="urb-stars-t" id="uStarsT"></div>
+      <div class="lbl">Napiwek dla kierowcy</div><div class="kb-q urb-tips">${[0, 5, 10, 20, 50].map(v => `<button data-tip="${v}" class="${v === 0 ? "on" : ""}">${v ? v + " zł" : "Bez"}</button>`).join("")}</div>
       <button class="btn urb-go" id="uRate">Wyślij ocenę</button></div>`;
-    const draw = () => { $$("[data-star]", box).forEach(b => b.classList.toggle("on", +b.dataset.star <= stars)); $$("[data-tip]", box).forEach(b => b.classList.toggle("on", +b.dataset.tip === tip)); };
+    const draw = () => { $$("[data-star]", box).forEach(b => b.classList.toggle("on", +b.dataset.star <= stars)); $$("[data-tip]", box).forEach(b => b.classList.toggle("on", +b.dataset.tip === tip)); $("#uStarsT", box).textContent = URB_STARS[stars]; };
     $$("[data-star]", box).forEach(b => b.onclick = () => { stars = +b.dataset.star; draw(); });
     $$("[data-tip]", box).forEach(b => b.onclick = () => { tip = +b.dataset.tip; draw(); });
     draw();
     $("#uRate", box).onclick = async () => { try { await api(`/api/taxi/${r.id}/ocena`, {body: {rating: stars, tip}}); toast("Urban RP", "Dzięki za ocenę!", "⭐", "#f5c518"); appUrban(); } catch (e) { fail(e); } };
     return;
   }
-  box.innerHTML = `<div class="urb-hero"><b>Dokąd jedziemy?</b><span>${d.online ? `🟢 ${d.online} ${d.online === 1 ? "kierowca" : "kierowców"} na służbie` : "🔴 Brak kierowców na służbie – zamówienie poczeka do 15 min"}</span></div>
-    <div class="card"><datalist id="urbPl">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}${Object.keys(KODY || {}).map(c => `<option value="Kod ${c}">`).join("")}</datalist>
-      <div id="uMap" class="urb-mapbox"></div>
-      <div class="urb-in"><span class="urb-dot a"></span><input class="in" id="uFrom" list="urbPl" maxlength="60" placeholder="Skąd? (np. Rynek Główny)"><button class="ibtn urb-gps" id="uGame" title="Tu, gdzie stoję w grze">📍</button></div>
-      <div class="urb-in"><span class="urb-dot b"></span><input class="in" id="uTo" list="urbPl" maxlength="60" placeholder="Dokąd? Miejsce albo kod (np. 205)"></div>
-      <p class="hint" style="margin:-2px 0 8px">📮 Wpisz kod pocztowy celu albo stuknij cel na mapie – kierowca od razu zobaczy, gdzie jechać.</p>
-      <div class="lbl">Kategoria</div><div class="urb-cats">${d.categories.map(c => `<button class="urb-cat" data-cat="${c.id}"><b>${c.emoji}</b><span>${esc(c.name)}</span><small>${esc(c.desc)}</small><i data-cp="${c.id}"></i></button>`).join("")}</div>
-      <input class="in" id="uNote" maxlength="140" placeholder="Uwagi dla kierowcy (opcjonalnie)">
-      <div class="lbl">Cena kursu (zł)</div><div class="urb-pr"><button class="ibtn" id="uMinus">−</button><input class="in" id="uPrice" type="number" inputmode="numeric" value="40" min="${d.min_price}" max="${d.max_price}"><button class="ibtn" id="uPlus">+</button></div>
-      <p class="hint" style="margin:0 0 10px">Płacisz z góry tę kwotę. W trasie działa taksometr z gry (start 15 zł + 30 zł/km + 2 zł/min, razy kategoria) – jeśli naliczy więcej, dopłata pobierze się na końcu. Na koncie masz ${zl(d.wallet)}.</p>
-      <div class="err" id="uErr"></div><button class="btn urb-go" id="uOrder">🚕 Zamów przejazd</button></div>`;
+  box.innerHTML = `<div class="urb-hero"><b>Dokąd jedziemy?</b><span class="urb-online ${d.online ? "on" : ""}"><i></i>${d.online ? `${d.online} ${d.online === 1 ? "kierowca" : "kierowców"} na służbie` : "Brak kierowców – zamówienie poczeka do 15 min"}</span></div>
+    <datalist id="urbPl">${PLACES.map(p => `<option value="${esc(p.name)}">`).join("")}${Object.keys(KODY || {}).map(c => `<option value="Kod ${c}">`).join("")}</datalist>
+    <div class="card urb-sheet"><div id="uMap" class="urb-mapbox"></div>
+      <div class="urb-where">
+        <div class="urb-in"><span class="urb-dot a"></span><input class="in" id="uFrom" list="urbPl" maxlength="60" placeholder="Skąd? (np. Rynek Główny)"><button class="ibtn urb-gps" id="uGame" title="Tu, gdzie stoję w grze">📍</button></div>
+        <div class="urb-in"><span class="urb-dot b"></span><input class="in" id="uTo" list="urbPl" maxlength="60" placeholder="Dokąd? Miejsce albo kod (np. 205)"></div>
+      </div>
+      <div class="urb-quick">${URB_QUICK.map(n => `<button data-qd="${esc(n)}">${esc(n)}</button>`).join("")}</div>
+      <p class="hint urb-tip">📮 Wpisz kod pocztowy celu albo stuknij cel na mapie – kierowca od razu zobaczy, gdzie jechać.</p></div>
+    <div class="lbl">Wybierz przejazd</div><div class="urb-cats">${d.categories.map(c => `<button class="urb-cat" data-cat="${c.id}"><b>${c.emoji}</b><span>${esc(c.name)}</span><small>${esc(c.desc)}</small><i data-cp="${c.id}"></i></button>`).join("")}</div>
+    <div class="urb-note"><span>📝</span><input class="in" id="uNote" maxlength="140" placeholder="Uwagi dla kierowcy (opcjonalnie)"></div>
+    <div class="card urb-pay"><div class="lbl">Twoja cena</div>
+      <div class="urb-pr"><button class="ibtn" id="uMinus">−</button><input class="in" id="uPrice" type="number" inputmode="numeric" value="40" min="${d.min_price}" max="${d.max_price}"><button class="ibtn" id="uPlus">+</button></div>
+      <div class="urb-wallet">💳 Na koncie masz <b>${zl(d.wallet)}</b></div>
+      <details class="urb-info"><summary>ℹ️ Jak liczymy cenę?</summary><p class="hint">Płacisz z góry tę kwotę. W trasie działa taksometr z gry (start 15 zł + 30 zł/km + 2 zł/min, razy kategoria) – jeśli naliczy więcej, dopłata pobierze się na końcu.</p></details></div>
+    <div class="err" id="uErr"></div>
+    <div class="urb-cta"><button class="btn urb-go" id="uOrder">🚕 Zamów przejazd</button></div>`;
   const pr = $("#uPrice", box);
   let cat = "x";
   const catOf = id => d.categories.find(c => c.id === id) || d.categories[0];
   let pickedB = null;
   const priceFor = id => Math.min(d.max_price, Math.max(d.min_price, Math.round(urbPrice($("#uFrom", box).value, $("#uTo", box).value, pickedB) * catOf(id).mult / 5) * 5));
+  const cta = () => { $("#uOrder", box).innerHTML = `🚕 Zamów ${esc(catOf(cat).name)} · ${zl(+pr.value || 0)}`; };
   const auto = () => {
     pr.value = priceFor(cat);
     $$("[data-cp]", box).forEach(el => { el.textContent = zl(priceFor(el.dataset.cp)); });
     $$("[data-cat]", box).forEach(b => b.classList.toggle("on", b.dataset.cat === cat));
+    cta();
   };
   $$("[data-cat]", box).forEach(b => b.onclick = () => { cat = b.dataset.cat; auto(); });
   const freeCars = (d.cars || []).filter(c => !c.busy);
@@ -2703,8 +2727,14 @@ function urbPassenger(box, d) {
   $("#uTo", box).oninput = () => { pickedB = null; };
   $("#uFrom", box).onchange = $("#uTo", box).onchange = () => { auto(); const p = pts(); om.redraw({points: p, focusCars: !p.length, reset: true}); };
   auto();
-  $("#uMinus", box).onclick = () => { pr.value = Math.max(d.min_price, (+pr.value || 0) - 5); };
-  $("#uPlus", box).onclick = () => { pr.value = Math.min(d.max_price, (+pr.value || 0) + 5); };
+  $("#uMinus", box).onclick = () => { pr.value = Math.max(d.min_price, (+pr.value || 0) - 5); cta(); };
+  $("#uPlus", box).onclick = () => { pr.value = Math.min(d.max_price, (+pr.value || 0) + 5); cta(); };
+  pr.oninput = cta;
+  $$("[data-qd]", box).forEach(b => b.onclick = () => {
+    $("#uTo", box).value = b.dataset.qd; pickedB = null;
+    $$("[data-qd]", box).forEach(x => x.classList.toggle("on", x === b));
+    $("#uTo", box).onchange();
+  });
   let fromGame = false;
   $("#uGame", box).onclick = () => {
     fromGame = !fromGame; $("#uGame", box).classList.toggle("on", fromGame);
@@ -2722,9 +2752,9 @@ function urbPassenger(box, d) {
 }
 function urbDriver(box, d) {
   const m = d.me;
-  box.innerHTML = `<div class="card urb-duty ${m.on_duty ? "on" : ""}"><div class="grow"><b>${m.on_duty ? "🟢 Na służbie" : "⚪ Poza służbą"}</b><small>${m.on_duty ? "Dostajesz zlecenia z całego miasta" : "Włącz, żeby dostawać zlecenia"}</small></div>
+  box.innerHTML = `<div class="card urb-duty ${m.on_duty ? "on" : ""}"><div class="urb-duty-dot"></div><div class="grow"><b>${m.on_duty ? "Jesteś na służbie" : "Jesteś poza służbą"}</b><small>${m.on_duty ? "Dostajesz zlecenia z całego miasta" : "Włącz, żeby dostawać zlecenia"}</small></div>
       <button class="tgl ${m.on_duty ? "on" : ""}" id="uDuty"><i></i></button></div>
-    <div class="kb-stats"><div><b>${m.rides}</b><span>kursów</span></div><div><b class="kb-up">${zl(m.earned)}</b><span>zarobione</span></div><div><b>${m.rating ? "⭐ " + m.rating : "–"}</b><span>ocena</span></div></div>
+    <div class="kb-stats urb-stats"><div><i>🚕</i><b>${m.rides}</b><span>kursów</span></div><div><i>💰</i><b class="kb-up">${zl(m.earned)}</b><span>zarobione</span></div><div><i>⭐</i><b>${m.rating || "–"}</b><span>ocena</span></div></div>
     <details class="card urb-car" ${m.car && m.plate ? "" : "open"}><summary>🚗 Twoje auto: <b>${esc(m.car || "nie ustawione")}</b> ${m.plate ? `<span class="urb-plate">${esc(m.plate)}</span>` : ""}</summary>
       <input class="in" id="uCar" maxlength="40" placeholder="Auto (np. Toyota Prius, czarna)" value="${esc(m.car)}" style="margin-top:10px">
       <input class="in" id="uPlate" maxlength="12" placeholder="Tablica (np. KR 12345)" value="${esc(m.plate)}">
@@ -2736,12 +2766,13 @@ function urbDriver(box, d) {
     <div class="lbl">🔎 Kody pocztowe</div>
     <div class="card ukod"><div class="ukod-in"><input class="in" id="uKodQ" inputmode="search" maxlength="20" placeholder="Wpisz kod (np. 205) albo ulicę"><button class="btn" id="uKodGo">Szukaj</button></div>
       <div id="uKodRes"><p class="hint" style="margin:6px 0 0">Wpisz kod pocztowy z gry – pokażę, gdzie jest na mapie i jak tam dojechać.</p></div></div>
-    <div class="lbl">Zlecenia czekające (${d.open.length})</div>
-    ${d.open.map(r => `<div class="card urb-job"><div class="urb-catline">${r.cat_emoji} ${esc(r.cat_name)}</div><div class="urb-route"><div><span class="urb-dot a"></span>${esc(r.pickup)}</div><div><span class="urb-dot b"></span>${esc(r.dest)}${urbKodTag(r)}</div></div>
-      ${r.note ? `<p class="hint" style="margin:6px 0 0">📝 ${esc(r.note)}</p>` : ""}
-      <div class="urb-jf"><span>🧍 ${esc(r.passenger.name)} · ${ago(r.created_at)}</span><b class="kb-up">${zl(r.price)}</b></div>
-      ${d.job || !m.on_duty ? "" : `<div class="urb-eta">Przyjmij, będę za: ${[2, 5, 10].map(t => `<button data-acc="${r.id}" data-eta="${t}">${t} min</button>`).join("")}</div>`}</div>`).join("")
-      || `<div class="empty"><b>🚕</b>${m.on_duty ? "Na razie brak zleceń. Dostaniesz powiadomienie." : "Włącz służbę, żeby widzieć zlecenia."}</div>`}`;
+    <div class="lbl urb-lbl">📋 Zlecenia czekające <i>${d.open.length}</i></div>
+    ${d.open.map(r => `<div class="card urb-job"><div class="urb-job-top"><span class="urb-catline">${r.cat_emoji} ${esc(r.cat_name)}</span><b class="urb-job-pr">${zl(r.price)}</b></div>
+      <div class="urb-route"><div><span class="urb-dot a"></span>${esc(r.pickup)}</div><div><span class="urb-dot b"></span>${esc(r.dest)}${urbKodTag(r)}</div></div>
+      ${r.note ? `<p class="hint urb-notep">📝 ${esc(r.note)}</p>` : ""}
+      <div class="urb-jf"><span>🧍 ${esc(r.passenger.name)}</span><span>🕒 ${ago(r.created_at)}</span></div>
+      ${d.job || !m.on_duty ? "" : `<div class="urb-eta"><span>Przyjmij – będę za:</span><div>${[2, 5, 10].map(t => `<button data-acc="${r.id}" data-eta="${t}">${t} min</button>`).join("")}</div></div>`}</div>`).join("")
+      || `<div class="empty urb-empty"><b>🚕</b>${m.on_duty ? "Na razie brak zleceń." : "Włącz służbę, żeby widzieć zlecenia."}<small>${m.on_duty ? "Gdy ktoś zamówi kurs, dostaniesz powiadomienie." : "Przełącznik jest na górze."}</small></div>`}`;
   $("#uDuty", box).onclick = async () => { try { await api("/api/taxi/sluzba", {body: {on_duty: !m.on_duty}}); appUrban("kierowca"); } catch (e) { fail(e); } };
   $("#uSaveCar", box).onclick = async () => { try { await api("/api/taxi/sluzba", {body: {car: $("#uCar", box).value, plate: $("#uPlate", box).value}}); toast("Urban RP", "Auto zapisane.", "🚗", "#f5c518"); appUrban("kierowca"); } catch (e) { fail(e); } };
   $$("[data-acc]", box).forEach(b => b.onclick = async () => {
